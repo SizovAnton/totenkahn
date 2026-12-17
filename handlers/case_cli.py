@@ -91,6 +91,12 @@ def dispatch(arguments):
             sub.add_argument("--row", type=int)
             sub.add_argument("--tag", action="append", default=[])
         elif action == "timeline":
+            sub.add_argument(
+                "--report-level",
+                choices=("full", "summary"),
+                default="full",
+                help="Choose HTML detail. Complete JSONL records are retained.",
+            )
             sub.add_argument("--output-dir", type=Path)
 
             for key in ("host", "user", "process-id", "start", "end"):
@@ -196,6 +202,7 @@ def dispatch(arguments):
                 root,
                 output,
                 filters,
+                report_level=args.report_level,
                 progress=lambda message: print(message, file=sys.stderr, flush=True),
             )
             result = {

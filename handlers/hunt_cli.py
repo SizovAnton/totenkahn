@@ -37,7 +37,9 @@ def dispatch(arguments):
     values.add_argument("--value")
     values.add_argument("--value-json")
     define.add_argument(
-        "--values", choices=("any", "all"), help="Explicit quantifier for an array-valued field"
+        "--values",
+        choices=("any", "all"),
+        help="Explicit quantifier for an array-valued field",
     )
     define.add_argument("--ignore-case", action="store_true")
     define.add_argument("--json", action="store_true")
@@ -51,6 +53,12 @@ def dispatch(arguments):
             sub.add_argument("--name", required=True)
 
         if action == "run":
+            sub.add_argument(
+                "--report-level",
+                choices=("full", "summary", "matches"),
+                default="full",
+                help="Choose HTML detail. Complete JSONL records are retained.",
+            )
             sub.add_argument("--output-dir", type=Path)
 
             for key in ("host", "user", "start", "end"):
@@ -68,7 +76,11 @@ def dispatch(arguments):
     args = parser.parse_args(arguments[1:])
 
     if args.action == "scope":
-        value = DECODER.decode(args.value_json) if args.value_json is not None else args.value
+        value = (
+            DECODER.decode(args.value_json)
+            if args.value_json is not None
+            else args.value
+        )
         result = inspect_scope(
             args.report,
             args.by,
@@ -88,7 +100,9 @@ def dispatch(arguments):
                 or args.values
                 or args.ignore_case
             ):
-                raise ValueError("--spec cannot be combined with inline predicate arguments")
+                raise ValueError(
+                    "--spec cannot be combined with inline predicate arguments"
+                )
 
             definition = DECODER.decode(args.spec.read_text(encoding="utf-8-sig"))
         else:
@@ -101,7 +115,11 @@ def dispatch(arguments):
                     "Inline definition requires --field, --op, --value/--value-json and --hypothesis",
                 )
 
-            value = DECODER.decode(args.value_json) if args.value_json is not None else args.value
+            value = (
+                DECODER.decode(args.value_json)
+                if args.value_json is not None
+                else args.value
+            )
             predicate = {"field": args.field, "op": args.op, "value": value}
 
             if args.values:
@@ -118,16 +136,21 @@ def dispatch(arguments):
 
         result = {
             "status": "passed",
-            "hunt": define_hunt(resolve_case(args.case), args.name, definition, args.author),
+            "hunt": define_hunt(
+                resolve_case(args.case), args.name, definition, args.author
+            ),
         }
     elif args.action == "run":
-        output = args.output_dir or data_root() / "reports" / ("hunt-" + uuid4().hex[:12])
+        output = args.output_dir or data_root() / "reports" / (
+            "hunt-" + uuid4().hex[:12]
+        )
         filters = {key: getattr(args, key) for key in ("host", "user", "start", "end")}
         report = run_hunt(
             resolve_case(args.case),
             args.name,
             output,
             filters,
+            report_level=args.report_level,
             progress=lambda message: print(message, file=sys.stderr, flush=True),
         )
         result = {

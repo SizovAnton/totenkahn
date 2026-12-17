@@ -1017,26 +1017,26 @@ def write_import_report(output, report):
 def quality(connection):
     count = connection.execute("SELECT count(*) FROM events").fetchone()[0]
     times = connection.execute(
-        "SELECT min(time_utc),max(time_utc) FROM events"
+        "SELECT (SELECT min(time_utc) FROM events),(SELECT max(time_utc) FROM events)"
     ).fetchone()
     duplicate = connection.execute(
         "SELECT coalesce(sum(n-1),0) FROM (SELECT count(*) n FROM events GROUP BY fingerprint HAVING count(*)>1)",
     ).fetchone()[0]
-    warnings = connection.execute(
-        "SELECT count(*) FROM events WHERE warnings != '[]'"
-    ).fetchone()[0]
+    warnings = 0
     categories = Counter()
     field_quality = {}
 
-    for (encoded,) in connection.execute("SELECT mapping FROM events"):
+    for encoded, issues in connection.execute("SELECT mapping,warnings FROM events"):
+        if issues != "[]":
+            warnings += 1
+            categories.update(json.loads(issues))
         for field, trace in json.loads(encoded).items():
-            states = field_quality.setdefault(field, Counter())
+            if field not in field_quality:
+                field_quality[field] = Counter()
+            states = field_quality[field]
             states[
                 trace.get("state", "value" if trace.get("present") else "missing")
             ] += 1
-
-    for row in connection.execute("SELECT warnings FROM events WHERE warnings != '[]'"):
-        categories.update(json.loads(row[0]))
 
     return {
         "warning_counts": dict(categories),

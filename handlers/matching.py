@@ -264,11 +264,19 @@ def evaluate_blocks(block_definition, item):
 
 def report_handler(items, sigma_rule):
     validate_rule(sigma_rule)
-    results = []
+    return evaluate_prepared(items, sigma_rule, prepare_matching(sigma_rule))
+
+
+def prepare_matching(sigma_rule):
     detection = sigma_rule["detection"]
     tree = prepare_condition(detection, parse_condition, collect_references)
-    references = collect_references(tree)
+    return tree, sorted(collect_references(tree))
 
+
+def evaluate_prepared(items, sigma_rule, prepared):
+    tree, references = prepared
+    detection = sigma_rule["detection"]
+    results = []
     for item in items:
         source_result = check_logsource(sigma_rule, item)
         source_check = source_result[0]
@@ -278,7 +286,7 @@ def report_handler(items, sigma_rule):
         block_results = {}
 
         if source_check["Status"] == True:
-            for block_name in sorted(references):
+            for block_name in references:
                 field_checks, block_matched = evaluate_blocks(
                     detection[block_name], item
                 )

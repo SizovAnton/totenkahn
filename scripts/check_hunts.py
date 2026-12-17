@@ -38,10 +38,16 @@ class HuntTests(unittest.TestCase):
         self.definition = {
             "schema_version": 1,
             "hypothesis": "Demo process appears in observed evidence",
-            "condition": {"field": "/command_line", "op": "contains", "value": "--demo"},
+            "condition": {
+                "field": "/command_line",
+                "op": "contains",
+                "value": "--demo",
+            },
         }
 
-    def event(self, command: str | None = "example.exe --demo", host="host-a") -> dict[str, object]:
+    def event(
+        self, command: str | None = "example.exe --demo", host="host-a"
+    ) -> dict[str, object]:
         return {
             "timestamp": "2026-11-19T10:00:00Z",
             "host": host,
@@ -57,7 +63,9 @@ class HuntTests(unittest.TestCase):
                 (
                     json.dumps(e)
                     for e in (
-                        events if events is not None else [self.event(), self.event("other.exe")]
+                        events
+                        if events is not None
+                        else [self.event(), self.event("other.exe")]
                     )
                 ),
             )
@@ -68,18 +76,39 @@ class HuntTests(unittest.TestCase):
         return add_dataset(self.case, self.dataset)
 
     def define(self, definition=None, name="demo"):
-        return define_hunt(self.case, name, definition or self.definition, "test-engineer")
+        return define_hunt(
+            self.case, name, definition or self.definition, "test-engineer"
+        )
 
     def run_hunt(self, **kwargs):
         output = self.root / ("report-" + str(len(list(self.root.glob("report-*")))))
         report = run_hunt(self.case, "demo", output, **kwargs)
         rows = (
-            [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
+            [
+                json.loads(line)
+                for line in (output / "events.jsonl").read_text().splitlines()
+            ]
             if (output / "events.jsonl").exists()
             else []
         )
 
         return (report, rows, output)
+
+    def test_filtered_html_retains_scope_and_original_ids(self):
+        self.attach([self.event("other.exe")] * 101 + [self.event(host="host-a")])
+        self.define()
+        for level in ("summary", "matches"):
+            report, rows, out = self.run_hunt(report_level=level)
+            self.assertEqual(len(rows), 102)
+            self.assertEqual(
+                report["pages"], [] if level == "summary" else ["events-0002.html"]
+            )
+            item = inspect_scope(out, "host", "host-a", True)["items"][0]
+            self.assertEqual(item["row_id"], 102)
+            self.assertEqual(
+                item["evidence_page"],
+                None if level == "summary" else "events-0002.html#event-102",
+            )
 
     def test_match_no_match_and_provenance(self):
         self.attach()
@@ -112,7 +141,11 @@ class HuntTests(unittest.TestCase):
         missing = self.event()
         del missing["command_line"]
         self.attach([missing, self.event(None)])
-        self.definition["condition"] = {"field": "/command_line", "op": "exists", "value": False}
+        self.definition["condition"] = {
+            "field": "/command_line",
+            "op": "exists",
+            "value": False,
+        }
         self.define()
         report, rows, _ = self.run_hunt()
         self.assertEqual(report["counts"], {"match": 1, "no_match": 1})
@@ -131,20 +164,29 @@ class HuntTests(unittest.TestCase):
     def test_typed_equality_case_and_list_values(self):
         event = {"x": 7, "text": "ÄBC", "list": ["abc"]}
         self.assertFalse(
-            evaluate({"field": "/x", "op": "equals", "value": "7"}, event, {})["result"],
+            evaluate({"field": "/x", "op": "equals", "value": "7"}, event, {})[
+                "result"
+            ],
         )
         self.assertTrue(
             evaluate({"field": "/x", "op": "in", "value": [1, 7]}, event, {})["result"],
         )
         self.assertTrue(
             evaluate(
-                {"field": "/text", "op": "contains", "value": "äb", "case_sensitive": False},
+                {
+                    "field": "/text",
+                    "op": "contains",
+                    "value": "äb",
+                    "case_sensitive": False,
+                },
                 event,
                 {},
             )["result"],
         )
         self.assertIsNone(
-            evaluate({"field": "/list", "op": "contains", "value": "abc"}, event, {})["result"],
+            evaluate({"field": "/list", "op": "contains", "value": "abc"}, event, {})[
+                "result"
+            ],
         )
 
     def test_empty_known_evidence_not_observed_not_refuted(self):
@@ -152,7 +194,9 @@ class HuntTests(unittest.TestCase):
         self.define()
         report, _, _ = self.run_hunt()
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["hypothesis_result"], "not_observed_in_evaluated_records")
+        self.assertEqual(
+            report["hypothesis_result"], "not_observed_in_evaluated_records"
+        )
         self.assertEqual(report["matched_unique_evidence_records"], 0)
 
     def test_empty_case_is_undetermined(self):
@@ -167,7 +211,11 @@ class HuntTests(unittest.TestCase):
         other = self.event()
         other["event_id"] = "network"
         self.attach([missing, other, self.event()])
-        self.definition["scope"] = {"field": "/event_id", "op": "equals", "value": "process"}
+        self.definition["scope"] = {
+            "field": "/event_id",
+            "op": "equals",
+            "value": "process",
+        }
         self.define()
         report, rows, _ = self.run_hunt()
         self.assertEqual(
@@ -200,7 +248,11 @@ class HuntTests(unittest.TestCase):
 
     def test_scope_pivot_links_back_to_exact_records(self):
         self.attach(
-            [self.event(host="host-a"), self.event(host="host-b"), self.event(host="host-a")],
+            [
+                self.event(host="host-a"),
+                self.event(host="host-b"),
+                self.event(host="host-a"),
+            ],
         )
         self.define()
         _, _, output = self.run_hunt()
@@ -209,7 +261,9 @@ class HuntTests(unittest.TestCase):
         self.assertEqual(groups["next_after"], 1)
         first = inspect_scope(output, "host", "host-a", True, limit=1)
         self.assertEqual(first["items"][0]["row_id"], 1)
-        second = inspect_scope(output, "host", "host-a", True, after=first["next_after"])
+        second = inspect_scope(
+            output, "host", "host-a", True, after=first["next_after"]
+        )
         self.assertEqual(second["items"][0]["row_id"], 3)
         self.assertIn("#event-3", second["items"][0]["evidence_page"])
 
@@ -222,7 +276,9 @@ class HuntTests(unittest.TestCase):
         report, _, _ = self.run_hunt()
         self.assertEqual(report["counts"]["match"], 2)
         self.assertEqual(report["matched_unique_evidence_records"], 1)
-        self.assertEqual(report["entities"]["host"]["top"][0]["unique_evidence_records"], 1)
+        self.assertEqual(
+            report["entities"]["host"]["top"][0]["unique_evidence_records"], 1
+        )
 
     def test_process_grouping_uses_host_and_does_not_claim_pid_identity(self):
         self.attach([self.event(host="a"), self.event(host="b")])
@@ -230,8 +286,12 @@ class HuntTests(unittest.TestCase):
         report, _, output = self.run_hunt()
         self.assertEqual(report["entities"]["process"]["distinct_observed"], 2)
         entity = report["entities"]["process"]["top"][0]["value"]
-        self.assertEqual(entity["basis"], "pid_observations_not_unique_process_instance")
-        self.assertEqual(len(inspect_scope(output, "process", entity, True)["items"]), 1)
+        self.assertEqual(
+            entity["basis"], "pid_observations_not_unique_process_instance"
+        )
+        self.assertEqual(
+            len(inspect_scope(output, "process", entity, True)["items"]), 1
+        )
 
     def test_definition_export_and_run_closed_relocated_case(self):
         self.attach()
@@ -353,7 +413,10 @@ invalid""")
 
     def test_html_escaping_and_top_limit(self):
         self.attach(
-            [self.event("<script>alert(1)</script> --demo", host=str(i)) for i in range(101)],
+            [
+                self.event("<script>alert(1)</script> --demo", host=str(i))
+                for i in range(101)
+            ],
         )
         self.define()
         report, _, output = self.run_hunt()

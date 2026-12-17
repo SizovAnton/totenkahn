@@ -68,11 +68,15 @@ def validate_filters(filters):
 
     rows = result.get("rows", [])
 
-    if not isinstance(rows, list) or any((type(row) is not int or row <= 0 for row in rows)):
+    if not isinstance(rows, list) or any(
+        (type(row) is not int or row <= 0 for row in rows)
+    ):
         raise ValueError("rows must be positive integer IDs")
 
     if len(rows) > 500:
-        raise ValueError("At most 500 explicit row IDs; use filters for larger selections")
+        raise ValueError(
+            "At most 500 explicit row IDs; use filters for larger selections"
+        )
 
     if rows:
         result["rows"] = sorted(set(rows))
@@ -98,7 +102,9 @@ def validate_filters(filters):
         if condition["op"] == "exists" and type(value) is not bool:
             raise ValueError("exists requires a boolean")
 
-        if condition["op"] in {"contains", "text_equals"} and (not isinstance(value, str)):
+        if condition["op"] in {"contains", "text_equals"} and (
+            not isinstance(value, str)
+        ):
             raise ValueError("Text filter requires a string")
 
         if isinstance(value, (list, dict)):
@@ -138,7 +144,9 @@ def checked_index(dataset):
 
     try:
         if file_hash(dataset / "index.sqlite") != manifest["index_sha256"]:
-            raise ValueError("Dataset index changed; import again from trusted originals")
+            raise ValueError(
+                "Dataset index changed; import again from trusted originals"
+            )
     except BaseException:
         connection.close()
 
@@ -150,7 +158,11 @@ def checked_index(dataset):
 def query_rows(connection, manifest, filters):
     clauses, parameters = ([], [])
 
-    for key, column in [("host", "host"), ("event_type", "kind"), ("channel", "channel")]:
+    for key, column in [
+        ("host", "host"),
+        ("event_type", "kind"),
+        ("channel", "channel"),
+    ]:
         if key in filters:
             clauses.append(column + " = ?")
             parameters.append(filters[key])
@@ -181,9 +193,7 @@ def query_rows(connection, manifest, filters):
         clauses.append("file_id IN (" + ",".join(("?" for _ in ids)) + ")")
         parameters.extend(ids)
 
-    sql = (
-        "SELECT row_id,event_id,file_id,ordinal,normalized,raw,locator,mapping,warnings FROM events"
-    )
+    sql = "SELECT row_id,event_id,file_id,ordinal,normalized,raw,locator,mapping,warnings FROM events"
 
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
@@ -191,6 +201,9 @@ def query_rows(connection, manifest, filters):
     sql += " ORDER BY row_id"
 
     for row in connection.execute(sql, parameters):
+        if not filters.get("fields") and "provider" not in filters:
+            yield row
+            continue
         event = json.loads(row[4])
 
         if "provider" in filters and event.get("provider") != filters["provider"]:
@@ -256,7 +269,9 @@ def create_selection(dataset, output, filters):
                     found_rows.add(row[0])
 
         if "rows" in filters and found_rows != set(filters["rows"]):
-            raise ValueError("Some explicit row IDs were absent or excluded by other filters")
+            raise ValueError(
+                "Some explicit row IDs were absent or excluded by other filters"
+            )
 
         if (file_hash(dataset / "manifest.json") != manifest_hash) or (
             file_hash(dataset / "index.sqlite") != manifest["index_sha256"]
@@ -340,35 +355,41 @@ def selected_rows(connection, selection, saved):
     count = 0
 
     with (Path(selection) / "members.jsonl").open(encoding="utf-8") as stream:
-        for line in stream:
-            member = DECODER.decode(line)
-            row_id = member["row_id"]
+        from itertools import islice
 
-            if type(row_id) is not int or row_id <= previous:
-                raise ValueError("Selection rows must be unique and ordered")
+        while members := [DECODER.decode(line) for line in islice(stream, 128)]:
+            ids = []
+            for member in members:
+                row_id = member["row_id"]
+                if type(row_id) is not int or row_id <= previous:
+                    raise ValueError("Selection rows must be unique and ordered")
+                previous = row_id
+                ids.append(row_id)
+            marks = ",".join("?" for _ in ids)
+            cursor = connection.execute(
+                f"SELECT row_id,event_id,file_id,ordinal,normalized,raw,locator,mapping,warnings FROM events WHERE row_id IN ({marks}) ORDER BY row_id",
+                ids,
+            )
+            for member in members:
+                row = cursor.fetchone()
+                if row is None or row[0] != member["row_id"]:
+                    raise ValueError("Selected event is absent or changed")
+                if (row is None) or (
+                    (row[1], row[2], row[3], digest(row[4]))
+                    != (
+                        member["event_id"],
+                        member["file_id"],
+                        member["ordinal"],
+                        member["normalized_sha256"],
+                    )
+                ):
+                    raise ValueError("Selected event is absent or changed")
 
-            previous = row_id
-            row = connection.execute(
-                "SELECT row_id,event_id,file_id,ordinal,normalized,raw,locator,mapping,warnings FROM events WHERE row_id=?",
-                (row_id,),
-            ).fetchone()
+                if row[2] not in saved["sources"]:
+                    raise ValueError("Selection source snapshot is missing")
 
-            if (row is None) or (
-                (row[1], row[2], row[3], digest(row[4]))
-                != (
-                    member["event_id"],
-                    member["file_id"],
-                    member["ordinal"],
-                    member["normalized_sha256"],
-                )
-            ):
-                raise ValueError("Selected event is absent or changed")
-
-            if row[2] not in saved["sources"]:
-                raise ValueError("Selection source snapshot is missing")
-
-            count += 1
-            yield row
+                count += 1
+                yield row
 
     if count != saved["count"]:
         raise ValueError("Selection membership count disagrees with snapshot")

@@ -52,22 +52,38 @@ class CaseTests(unittest.TestCase):
 
     def attach(self, events=None, **kwargs):
         self.source.write_text(
-            "\n".join((json.dumps(e) for e in (events if events is not None else self.events))),
+            "\n".join(
+                (json.dumps(e) for e in (events if events is not None else self.events))
+            ),
         )
         import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
 
         return add_dataset(self.case, self.dataset, **kwargs)
 
     def timeline(self, **kwargs):
-        output = self.root / ("timeline-" + str(len(list(self.root.glob("timeline-*")))))
+        output = self.root / (
+            "timeline-" + str(len(list(self.root.glob("timeline-*"))))
+        )
         report = build_timeline(self.case, output, **kwargs)
         rows = (
-            [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
+            [
+                json.loads(line)
+                for line in (output / "events.jsonl").read_text().splitlines()
+            ]
             if (output / "events.jsonl").exists()
             else []
         )
 
         return (report, rows, output)
+
+    def test_summary_retains_timeline_records(self):
+        self.attach()
+        _, full, _ = self.timeline()
+        report, rows, out = self.timeline(report_level="summary")
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(rows, full)
+        self.assertEqual(len(rows), 2)
+        self.assertFalse(list(out.glob("events-*.html")))
 
     def test_create_refuses_overwrite_and_empty_title(self):
         with self.assertRaises(FileExistsError):
@@ -211,7 +227,9 @@ class CaseTests(unittest.TestCase):
         self.source.write_text(json.dumps(self.events[0]))
         import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
 
-        with patch("handlers.case_store.copy_checked", side_effect=OSError("disk full")):
+        with patch(
+            "handlers.case_store.copy_checked", side_effect=OSError("disk full")
+        ):
             with self.assertRaises(OSError):
                 add_dataset(self.case, self.dataset)
 
@@ -238,7 +256,9 @@ class CaseTests(unittest.TestCase):
             export_case(moved, archive)
 
     def test_html_escape_and_pagination(self):
-        self.attach([self.event("2026-11-18T10:00:00Z", "<script>alert(1)</script>")] * 101)
+        self.attach(
+            [self.event("2026-11-18T10:00:00Z", "<script>alert(1)</script>")] * 101
+        )
         report, _, output = self.timeline()
         self.assertEqual(len(report["pages"]), 2)
         html = (output / "events-0001.html").read_text()
@@ -249,7 +269,9 @@ class CaseTests(unittest.TestCase):
         self.source.write_text(json.dumps(self.events[0]))
         import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
 
-        with patch("handlers.case_store.save_case", side_effect=OSError("publication failed")):
+        with patch(
+            "handlers.case_store.save_case", side_effect=OSError("publication failed")
+        ):
             with self.assertRaises(OSError):
                 add_dataset(self.case, self.dataset)
 
@@ -293,13 +315,23 @@ invalid""")
 
     def test_cli_without_bootstrap(self):
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "main.py"), "case", "show", str(self.case), "--json"],
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "main.py"),
+                "case",
+                "show",
+                str(self.case),
+                "--json",
+            ],
             capture_output=True,
             text=True,
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["case"]["title"], "Synthetic investigation")
+        self.assertEqual(
+            json.loads(result.stdout)["case"]["title"], "Synthetic investigation"
+        )
 
 
 if __name__ == "__main__":

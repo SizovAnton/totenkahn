@@ -559,6 +559,62 @@ def main():
             ROOT,
         )
         report["dump_analysis_report"] = str(build / "evidence-analysis/report.json")
+        compact = build / "compact-analysis"
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "dump",
+                "analyze",
+                build / "evidence-smoke",
+                "--selection",
+                build / "evidence-selection",
+                "--rule",
+                release / "examples/dump-analysis/rule.yaml",
+                "--mapping",
+                release / "examples/dump-analysis/mapping.json",
+                "--report-level",
+                "summary",
+                "--output-dir",
+                compact,
+                "--json",
+            ],
+            build / "11-compact.log",
+            ROOT,
+        )
+        normal = json.loads(
+            (build / "evidence-analysis/report.json").read_text(encoding="utf-8")
+        )
+        reduced = json.loads((compact / "report.json").read_text(encoding="utf-8"))
+        if (
+            reduced["rules"][0]["counts"] != normal["rules"][0]["counts"]
+            or reduced["rules"][0]["pages"]
+        ):
+            raise ValueError(
+                "Compact report changed rule decisions or rendered event pages"
+            )
+        with (build / "evidence-analysis/rule-0001/events.jsonl").open(
+            encoding="utf-8"
+        ) as events:
+            first = json.loads(next(events))
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "dump",
+                "explain",
+                compact,
+                "--row",
+                str(first["row_id"]),
+                "--json",
+            ],
+            build / "11-explain.log",
+            ROOT,
+        )
+        explained = json.loads(
+            (build / "11-explain.log").read_text(encoding="utf-8-sig")
+        )
+        if explained["record"] != first:
+            raise ValueError("Compact explanation differs from the original decision")
+        report["compact_analysis_report"] = str(compact / "report.json")
         run_step(
             [
                 release / "totenkahn.exe",

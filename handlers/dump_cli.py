@@ -213,7 +213,26 @@ def dispatch(project, arguments):
     select.add_argument("--json", action="store_true")
     add_analysis_filters(select)
     commands.add_parser("selections").add_argument("--json", action="store_true")
+    explain = commands.add_parser(
+        "explain",
+        help="Show one original row from a saved analysis without running the rule again",
+    )
+    explain.add_argument("analysis", type=Path)
+    explain.add_argument("--rule-number", type=int, default=1)
+    explain.add_argument("--row", type=int, required=True)
+    explain.add_argument("--json", action="store_true")
     analyze = commands.add_parser("analyze")
+    analyze.add_argument(
+        "--report-level",
+        choices=("full", "summary", "matches"),
+        default="full",
+        help="HTML detail: all rows (default), totals only, or matches and insufficient data. All decisions are retained.",
+    )
+    analyze.add_argument(
+        "--estimate",
+        action="store_true",
+        help="Measure a temporary first-100-row sample before full analysis",
+    )
     analyze.add_argument("dataset")
     rules = analyze.add_mutually_exclusive_group(required=True)
     rules.add_argument("--rule", type=Path)
@@ -239,6 +258,26 @@ def dispatch(project, arguments):
         else {}
     )
 
+    if args.action == "explain":
+        from handlers.dump_analysis import explain_row
+        from reporting.explanation import explain_evaluation
+
+        record = explain_row(args.analysis, args.rule_number, args.row)
+        view = {
+            key: record[key]
+            for key in ("row_id", "status", "reason", "engine_result_provisional")
+        }
+        if record["engine_evaluation"] is not None:
+            view["explanation"] = explain_evaluation(record["engine_evaluation"])[
+                "summary"
+            ]
+        emit_result(
+            {"status": "passed", "record": record},
+            "Saved decision",
+            json_output=args.json,
+            human_payload={"status": "passed", "decision": view},
+        )
+        return 0
     if args.action == "recover":
         from handlers.evidence_recovery import recover_dump
 
@@ -310,6 +349,28 @@ def dispatch(project, arguments):
         output = args.output_dir or data_root() / "reports" / (
             "dump-" + uuid4().hex[:12]
         )
+        if args.estimate:
+            from handlers.dump_analysis import estimate_analysis
+
+            if (
+                args.preflight
+                or args.selection
+                or analysis_filters(args)
+                or args.output_dir
+            ):
+                parser.error(
+                    "--estimate samples the whole dataset without filters, selection, preflight or output directory"
+                )
+            estimate = estimate_analysis(
+                project,
+                resolve_dataset(args.dataset),
+                args.rule,
+                args.rules_dir,
+                args.mapping,
+                args.report_level,
+            )
+            emit_result(estimate, "Analysis estimate", json_output=args.json)
+            return 0
         report = analyze_dump(
             project,
             resolve_dataset(args.dataset),
@@ -320,6 +381,7 @@ def dispatch(project, arguments):
             filters=analysis_filters(args),
             mapping_path=args.mapping,
             preflight_only=args.preflight,
+            report_level=args.report_level,
             progress=lambda message: print(message, file=sys.stderr, flush=True),
         )
         result = {
@@ -327,6 +389,7 @@ def dispatch(project, arguments):
             "report": str(output.resolve() / "report.json"),
             "html": str(output.resolve() / "report.html"),
             "rules": len(report["rules"]),
+            "report_level": args.report_level,
             "reason": report.get("reason"),
         }
     elif args.action == "import":

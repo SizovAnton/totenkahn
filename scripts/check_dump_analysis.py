@@ -89,6 +89,104 @@ detection:
 
         return (report, rows, output)
 
+    def test_compact_decisions_and_original_row_lookup(self):
+        from handlers.dump_analysis import explain_row
+
+        self.ingest(self.events + [{}])
+        full, rows, _ = self.analyze()
+        self.assertEqual(len(rows), 3)
+        for level in ("summary", "matches"):
+            report, _, out = self.analyze(report_level=level)
+            self.assertEqual(
+                report["rules"][0]["readiness"], full["rules"][0]["readiness"]
+            )
+            self.assertEqual(report["rules"][0]["counts"], full["rules"][0]["counts"])
+            for index, record in enumerate(rows, 1):
+                self.assertEqual(explain_row(out, 1, index), record)
+            pages = report["rules"][0]["pages"]
+            if level == "matches":
+                html = (out / "rule-0001" / pages[0]).read_text(encoding="utf-8")
+                self.assertIn("Row 1: match", html)
+                self.assertIn("Row 3: insufficient_data", html)
+                self.assertNotIn("Row 2:", html)
+            else:
+                self.assertFalse(pages)
+            with self.assertRaises(ValueError):
+                explain_row(out, 1, 4)
+            (out / "rule-0001/events.jsonl.gz").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                explain_row(out, 1, 1)
+
+    def test_shared_scan_and_batch_boundaries(self):
+        from unittest.mock import patch
+        from handlers.evidence_selection import selected_rows
+
+        self.ingest(self.events * 65)
+        rules = self.root / "multi"
+        rules.mkdir()
+        for index in range(3):
+            (rules / f"{index}.yaml").write_text(
+                self.rule.read_text().replace(
+                    "contains: demo",
+                    "contains: other" if index == 1 else "contains: demo",
+                )
+            )
+        with patch("handlers.dump_analysis.selected_rows", wraps=selected_rows) as scan:
+            report, _, out = self.analyze(
+                rule=None, rules_dir=rules, report_level="summary"
+            )
+        self.assertEqual(scan.call_count, 1)
+        self.assertEqual(report["status"], "passed")
+        from handlers.dump_analysis import explain_row
+
+        self.assertEqual(
+            [explain_row(out, i, 129)["status"] for i in (1, 2, 3)],
+            ["match", "no_match", "match"],
+        )
+        self.assertTrue(
+            all(x["counts"] == {"match": 65, "no_match": 65} for x in report["rules"])
+        )
+
+    def test_sparse_compressed_block_lookup(self):
+        from handlers.dump_analysis import explain_row
+
+        self.ingest(self.events * 1002)
+        report, _, out = self.analyze(
+            report_level="summary", filters={"text": "other.exe"}
+        )
+        self.assertEqual(len(report["rules"][0]["blocks"]), 2)
+        self.assertEqual(explain_row(out, 1, 2002)["row_id"], 2002)
+        with self.assertRaises(ValueError):
+            explain_row(out, 1, 2001)
+
+    def test_estimate_and_explain_cli(self):
+        self.ingest()
+        base = [sys.executable, "-B", str(ROOT / "main.py"), "dump"]
+        cmd = [
+            *base,
+            "analyze",
+            str(self.dataset),
+            "--rule",
+            str(self.rule),
+            "--mapping",
+            str(self.mapping),
+            "--report-level",
+            "summary",
+            "--json",
+        ]
+        sample = subprocess.run([*cmd, "--estimate"], capture_output=True, check=True)
+        self.assertEqual(json.loads(sample.stdout)["sample_events"], 2)
+        out = self.root / "compact"
+        subprocess.run(
+            [*cmd, "--output-dir", str(out)], capture_output=True, check=True
+        )
+        record = subprocess.run(
+            [*base, "explain", str(out), "--row", "2", "--json"],
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(record.stdout)["record"]["status"], "no_match")
+
     def test_rule_summary_explains_missing_field_in_html_and_json(self):
         missing = self.event("unused")
         del missing["command_line"]

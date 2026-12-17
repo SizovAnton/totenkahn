@@ -70,6 +70,7 @@ def package(build, output):
     for name in (
         "operations-smoke",
         "capacity-smoke",
+        "compact-analysis",
         "multihost-smoke",
         "rules-smoke",
         "scenarios-smoke",
