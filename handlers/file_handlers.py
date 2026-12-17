@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 import yaml
 import json
 import math
+from handlers.rule_contract import RuleValidationError
 from handlers.detection_context import validate_context_profile
 from hashlib import sha256
 
@@ -46,7 +47,9 @@ def load_session_metadata(session_dir: Path):
         raise ValueError(f"Unsupported collection status: {status!r}")
 
     if status != "completed":
-        raise ValueError(f"Session collection is {status!r}; replay requires 'completed'")
+        raise ValueError(
+            f"Session collection is {status!r}; replay requires 'completed'"
+        )
 
     producer = metadata.get("producer")
 
@@ -71,7 +74,9 @@ def load_session_metadata(session_dir: Path):
     windows_defaults = defaults.get("windows_event_log")
 
     if not isinstance(windows_defaults, dict) or not windows_defaults:
-        raise ValueError("Session defaults.windows_event_log must be a non-empty JSON object")
+        raise ValueError(
+            "Session defaults.windows_event_log must be a non-empty JSON object"
+        )
 
     sources = profiles_snapshot.get("sources")
 
@@ -114,7 +119,9 @@ def load_manual_test_context(path: Path):
     unknown_fields = set(context) - allowe_fields
 
     if unknown_fields:
-        raise ValueError(f"Unknown manual test context fields: {', '.join(sorted(unknown_fields))}")
+        raise ValueError(
+            f"Unknown manual test context fields: {', '.join(sorted(unknown_fields))}"
+        )
 
     description = context.get("description")
 
@@ -136,7 +143,10 @@ def load_manual_test_context(path: Path):
         "source": "engineer",
         "description": description.strip(),
         "notes": notes,
-        "expectation": {"scope": "all_session_events", "expected_rule_match": expected_rule_match},
+        "expectation": {
+            "scope": "all_session_events",
+            "expected_rule_match": expected_rule_match,
+        },
     }
 
 
@@ -155,13 +165,43 @@ def load_xml_file(path: str):
     return root
 
 
+class UniqueRuleLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise RuleValidationError(
+                    "YAML merge keys are not supported", "unsupported_rule", "yaml"
+                )
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str):
+                raise RuleValidationError(
+                    "Rule mapping keys must be strings", location="yaml"
+                )
+            if key in seen:
+                raise RuleValidationError(
+                    f"Duplicate YAML key: {key!r}",
+                    location=f"yaml.line.{key_node.start_mark.line + 1}",
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
 def load_sigma_rule(yaml_file, *, with_snapshot=False):
     rule_bytes = Path(yaml_file).read_bytes()
-    rule_text = rule_bytes.decode("utf-8")
-    settings = yaml.safe_load(rule_text)
+    try:
+        rule_text = rule_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise RuleValidationError(
+            "Rule YAML must be UTF-8", location="yaml.encoding"
+        ) from exc
+    try:
+        settings = yaml.load(rule_text, Loader=UniqueRuleLoader)
+    except yaml.YAMLError as exc:
+        raise RuleValidationError(f"Invalid rule YAML: {exc}", location="yaml") from exc
 
     if not isinstance(settings, dict):
-        raise ValueError("Sigma rule must be a YAML object")
+        raise RuleValidationError("Sigma rule must be a YAML object")
 
     if not with_snapshot:
         return settings
@@ -247,7 +287,14 @@ def validate_test_case(test_case):
 
     require_fields(
         test_case,
-        {"schema_version", "case_id", "session_id", "description", "evidence", "expectation"}
+        {
+            "schema_version",
+            "case_id",
+            "session_id",
+            "description",
+            "evidence",
+            "expectation",
+        }
         | ({"telemetry"} if version == 2 else set()),
         "Test case",
     )
@@ -286,7 +333,9 @@ def validate_test_case(test_case):
         seen.add(record_id)
 
     expectation = test_case["expectation"]
-    require_fields(expectation, {"scope", "expected_rule_match"}, "Test case expectation")
+    require_fields(
+        expectation, {"scope", "expected_rule_match"}, "Test case expectation"
+    )
 
     if expectation["scope"] != "selected_events":
         raise ValueError("Unsupported test case expectation scope")
@@ -312,7 +361,9 @@ def validate_test_case(test_case):
                 or (not path)
                 or any((not isinstance(key, str) or not key.strip() for key in path))
             ):
-                raise ValueError("Field path must be a non-empty list of non-empty strings")
+                raise ValueError(
+                    "Field path must be a non-empty list of non-empty strings"
+                )
 
         requirement_ids = set()
 
@@ -328,11 +379,16 @@ def validate_test_case(test_case):
                 raise ValueError("Telemetry requirement id must be a non-empty string")
 
             if requirement_id in requirement_ids:
-                raise ValueError(f"Duplicate telemetry requirement id: {requirement_id}")
+                raise ValueError(
+                    f"Duplicate telemetry requirement id: {requirement_id}"
+                )
 
             requirement_ids.add(requirement_id)
 
-            if type(requirement["min_count"]) is not int or requirement["min_count"] < 1:
+            if (
+                type(requirement["min_count"]) is not int
+                or requirement["min_count"] < 1
+            ):
                 raise ValueError("Telemetry min_count must be a positive integer")
 
             selector = requirement["selector"]
@@ -343,7 +399,9 @@ def validate_test_case(test_case):
             paths = set()
 
             for predicate in selector:
-                require_fields(predicate, {"path", "equals"}, "Telemetry selector predicate")
+                require_fields(
+                    predicate, {"path", "equals"}, "Telemetry selector predicate"
+                )
                 validate_path(predicate["path"])
                 path_key = tuple(predicate["path"])
 
@@ -353,9 +411,9 @@ def validate_test_case(test_case):
                 paths.add(path_key)
                 value = predicate["equals"]
 
-                if (value is not None and type(value) not in (str, int, float, bool)) or (
-                    type(value) is float and (not math.isfinite(value))
-                ):
+                if (
+                    value is not None and type(value) not in (str, int, float, bool)
+                ) or (type(value) is float and (not math.isfinite(value))):
                     raise ValueError("Selector equals must be a finite JSON scalar")
 
             fields = requirement["required_fields"]
@@ -443,7 +501,14 @@ def load_regression_session(session_dir: Path):
         if not isinstance(event, dict):
             raise ValueError("Session event must be an object")
 
-        for key in ("record_id", "channel", "provider", "event_id", "computer", "system_time"):
+        for key in (
+            "record_id",
+            "channel",
+            "provider",
+            "event_id",
+            "computer",
+            "system_time",
+        ):
             if not isinstance(event.get(key), str) or not event[key].strip():
                 raise ValueError(f"Session event {key} must be a non-empty string")
 
@@ -463,6 +528,8 @@ def load_regression_session(session_dir: Path):
         )
 
         if event.get("source") != expected_source:
-            raise ValueError("Saved event source does not match session profiles_snapshot")
+            raise ValueError(
+                "Saved event source does not match session profiles_snapshot"
+            )
 
     return (metadata, events)

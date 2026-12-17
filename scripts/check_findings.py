@@ -160,7 +160,9 @@ detection:
         self.finding("negative", [2], False)
         self.export(["negative"])
         candidate = self.bundle / "candidate.yaml"
-        candidate.write_text(candidate.read_text().replace("CommandLine", "MissingField"))
+        candidate.write_text(
+            candidate.read_text().replace("CommandLine", "MissingField")
+        )
         result = self.ci()
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["jobs"][0]["counts"]["insufficient"], 1)
@@ -174,19 +176,25 @@ detection:
         self.export(["missing"])
         candidate = self.bundle / "candidate.yaml"
         candidate.write_text(
-            candidate.read_text().replace("condition: selection", "condition: not selection"),
+            candidate.read_text().replace(
+                "condition: selection", "condition: not selection"
+            ),
         )
         result = self.ci()
         case = result["jobs"][0]["cases"][0]
         self.assertEqual(case["candidate"]["status"], "insufficient_data")
-        self.assertTrue(case["events"][0]["candidate"]["engine_evaluation"]["Selection"])
+        self.assertIsNone(
+            case["events"][0]["candidate"]["engine_evaluation"]["Selection"]
+        )
 
     def test_each_selected_event_must_match_expectation(self):
         self.finding(rows=[1, 2])
         self.export()
         result = self.ci()
         self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["jobs"][0]["cases"][0]["candidate"]["status"], "not_met")
+        self.assertEqual(
+            result["jobs"][0]["cases"][0]["candidate"]["status"], "not_met"
+        )
 
     def test_expectation_not_inferred_from_hunt_result(self):
         define_hunt(
@@ -195,7 +203,11 @@ detection:
             {
                 "schema_version": 1,
                 "hypothesis": "Demo marker",
-                "condition": {"field": "/command_line", "op": "contains", "value": "--demo"},
+                "condition": {
+                    "field": "/command_line",
+                    "op": "contains",
+                    "value": "--demo",
+                },
             },
             "analyst",
         )
@@ -304,7 +316,9 @@ detection:
         mapping.write_text("{}")
         self.assertEqual(self.ci()["status"], "error")
         mapping.write_bytes(original)
-        original_file = next((self.bundle / "case/evidence").glob("*/dataset/originals/*"))
+        original_file = next(
+            (self.bundle / "case/evidence").glob("*/dataset/originals/*")
+        )
         original_file.write_text("tampered")
         self.assertEqual(self.ci()["status"], "error")
 
@@ -346,7 +360,9 @@ detection:
     def test_failed_export_marked_incomplete(self):
         self.finding()
 
-        with patch("handlers.finding_suite.copy_checked", side_effect=OSError("disk fixture")):
+        with patch(
+            "handlers.finding_suite.copy_checked", side_effect=OSError("disk fixture")
+        ):
             with self.assertRaises(OSError):
                 self.export()
 
@@ -477,7 +493,9 @@ invalid""")
     def test_legacy_case_has_no_findings_until_created(self):
         self.assertEqual(load_case(self.case).get("findings", []), [])
         self.finding()
-        self.assertEqual(load_case(self.case)["history"][-1]["action"], "finding_created")
+        self.assertEqual(
+            load_case(self.case)["history"][-1]["action"], "finding_created"
+        )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
+from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result, interactive
-import argparse
 import json
 import os
 import subprocess
@@ -33,7 +33,9 @@ def default_project_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
-def run_doctor(project_dir: Path, *, mode: str, release_dir: Path | None = None) -> dict:
+def run_doctor(
+    project_dir: Path, *, mode: str, release_dir: Path | None = None
+) -> dict:
     report = {
         "schema_version": 1,
         "command": "doctor",
@@ -77,12 +79,15 @@ def run_doctor(project_dir: Path, *, mode: str, release_dir: Path | None = None)
         (release is not None and release["status"] == "failed")
         or (environment is not None and environment["status"] == "blocked")
         or (installation.get("status") == "blocked")
-        or (installation.get("installation_status") in {"removed", "removing", "partial"})
+        or (
+            installation.get("installation_status")
+            in {"removed", "removing", "partial"}
+        )
     ):
         report["status"] = "blocked"
-    elif (environment is not None and environment["status"] == "needs_verification") or (
-        installation and installation.get("installation_status") != "installed"
-    ):
+    elif (
+        environment is not None and environment["status"] == "needs_verification"
+    ) or (installation and installation.get("installation_status") != "installed"):
         report["status"] = "needs_verification"
     else:
         report["status"] = "passed"
@@ -118,7 +123,10 @@ def print_summary(report: dict) -> None:
             print(f"[{check['status']}] {check['id']}: {check['reason']}")
 
             if check["details"] is not None:
-                print("  " + json.dumps(check["details"], ensure_ascii=False, sort_keys=True))
+                print(
+                    "  "
+                    + json.dumps(check["details"], ensure_ascii=False, sort_keys=True)
+                )
 
     installation = report.get("installation")
 
@@ -168,7 +176,9 @@ def run_setup_command(args) -> int:
             if args.timeout <= 0:
                 raise ValueError("timeout must be positive")
 
-            cache = args.cache or target.parent / f".{target.name}.totenkahn-package-cache"
+            cache = (
+                args.cache or target.parent / f".{target.name}.totenkahn-package-cache"
+            )
             report = install_release(
                 args.release_dir,
                 target,
@@ -198,11 +208,21 @@ def run_setup_command(args) -> int:
                         )
 
                     emit_result(
-                        preview, "Setup / removal plan", json_output=args.json, stream=sys.stderr
+                        preview,
+                        "Setup / removal plan",
+                        json_output=args.json,
+                        stream=sys.stderr,
                     )
 
-                    if input("Remove the listed owned files? [y/N] ").strip().lower() != "y":
-                        report = {"command": "uninstall", "status": "passed", "cancelled": True}
+                    if (
+                        input("Remove the listed owned files? [y/N] ").strip().lower()
+                        != "y"
+                    ):
+                        report = {
+                            "command": "uninstall",
+                            "status": "passed",
+                            "cancelled": True,
+                        }
                     else:
                         report = uninstall_release(target)
                 else:
@@ -252,11 +272,15 @@ def main(argv=None) -> int:
 
     if arguments[:1] == ["delivery"]:
         from handlers.delivery_cli import main as delivery_main
+
         return delivery_main(arguments[1:])
 
-    parser = argparse.ArgumentParser(description="TOTENKAHN setup and environment diagnostics")
+    parser = HelpfulParser(description="TOTENKAHN setup and environment diagnostics")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("delivery", help="Verified version delivery, acceptance, activation and rollback")
+    commands.add_parser(
+        "delivery",
+        help="Verified version delivery, acceptance, activation and rollback",
+    )
     doctor = commands.add_parser(
         "doctor",
         help="Inspect the environment without installing components",
@@ -278,7 +302,9 @@ def main(argv=None) -> int:
         type=Path,
         help="Optional pristine release directory to verify against its manifest",
     )
-    doctor.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    doctor.add_argument(
+        "--json", action="store_true", help="Print machine-readable JSON"
+    )
     doctor.add_argument(
         "--output",
         type=Path,
@@ -314,7 +340,8 @@ def main(argv=None) -> int:
     )
     uninstall.add_argument("--dry-run", action="store_true")
     uninstall.add_argument(
-        "-y", "--yes",
+        "-y",
+        "--yes",
         action="store_true",
         help="Confirm removal without prompting",
     )
@@ -335,13 +362,17 @@ def main(argv=None) -> int:
     if args.plan:
         try:
             catalog = load_component_catalog(project_dir / "config" / "components.json")
-            lock = load_dependency_lock(project_dir / "config" / "dependencies.lock.json")
+            lock = load_dependency_lock(
+                project_dir / "config" / "dependencies.lock.json"
+            )
             validate_lock_coverage(catalog, lock)
 
             if report["environment"] is None:
                 raise ValueError("A dependency plan requires an environment report")
 
-            report["dependency_plan"] = build_dependency_plan(report["environment"], catalog)
+            report["dependency_plan"] = build_dependency_plan(
+                report["environment"], catalog
+            )
 
             if (
                 report["status"] == "passed"

@@ -19,6 +19,9 @@ from displaying.console import (
 from rich.table import Table
 from rich.text import Text
 from handlers.dump_cli import dispatch as dispatch_dump
+from handlers.rule_cli import dispatch as dispatch_rule
+from handlers.scenario_cli import dispatch as dispatch_scenario
+from handlers.alert_cli import dispatch as dispatch_alert
 from handlers.case_cli import dispatch as dispatch_case
 from handlers.hunt_cli import dispatch as dispatch_hunt
 from handlers.finding_cli import dispatch as dispatch_finding
@@ -101,10 +104,22 @@ def main():
     if hunt_result is not None:
         raise SystemExit(hunt_result)
 
+    alert_result = dispatch_alert(sys.argv[1:])
+    if alert_result is not None:
+        raise SystemExit(alert_result)
+
+    scenario_result = dispatch_scenario(sys.argv[1:])
+    if scenario_result is not None:
+        raise SystemExit(scenario_result)
+
     case_result = dispatch_case(sys.argv[1:])
 
     if case_result is not None:
         raise SystemExit(case_result)
+
+    rule_result = dispatch_rule(sys.argv[1:])
+    if rule_result is not None:
+        raise SystemExit(rule_result)
 
     dump_result = dispatch_dump(project_dir, sys.argv[1:])
 
@@ -199,7 +214,8 @@ def main():
     )
     parser.add_argument("--output-dir", type=Path, help="Regression report directory")
     parser.add_argument(
-        "-y", "--yes",
+        "-y",
+        "--yes",
         action="store_true",
         help="Approve base dependency preparation and selected Atomic execution; does not enable prerequisite installation or cleanup",
     )
@@ -353,7 +369,9 @@ def main():
             parser.error("Regression mode cannot be combined with single-run options")
 
         if args.baseline_rule is None or args.candidate_rule is None:
-            parser.error("--regression-suite requires --baseline-rule and --candidate-rule")
+            parser.error(
+                "--regression-suite requires --baseline-rule and --candidate-rule"
+            )
 
         try:
             regression = run_regression(
@@ -363,7 +381,9 @@ def main():
             if args.output_dir is not None:
                 output_dir = args.output_dir
             else:
-                config = runtime_config(project_dir, use_dependencies=not args.skip_dependencies)
+                config = runtime_config(
+                    project_dir, use_dependencies=not args.skip_dependencies
+                )
                 output_dir = project_dir / config["paths"]["reports_dir"]
 
             json_path, html_path = save_regression_report(regression, output_dir)
@@ -371,7 +391,10 @@ def main():
             parser.error(f"Cannot run regression: {error}")
 
         console = create_console()
-        emit_result({"status": "completed", "summary": regression["summary"]}, "Regression summary")
+        emit_result(
+            {"status": "completed", "summary": regression["summary"]},
+            "Regression summary",
+        )
         comparison_table = Table(title="Regression cases")
 
         for heading in (
@@ -384,7 +407,9 @@ def main():
             comparison_table.add_column(heading, overflow="fold")
 
         for case in regression["cases"]:
-            selected = sum((change["selected"] for change in case.get("changed_events", [])))
+            selected = sum(
+                (change["selected"] for change in case.get("changed_events", []))
+            )
             outside = len(case.get("changed_events", [])) - selected
             comparison_table.add_row(
                 Text(case["case_id"]),
@@ -406,7 +431,10 @@ def main():
         return regression
 
     if any(
-        (value is not None for value in (args.baseline_rule, args.candidate_rule, args.output_dir)),
+        (
+            value is not None
+            for value in (args.baseline_rule, args.candidate_rule, args.output_dir)
+        ),
     ):
         parser.error(
             "--baseline-rule, --candidate-rule and --output-dir require --regression-suite",
@@ -503,7 +531,9 @@ def main():
 
         test_context["expectation"]["rule_sha256"] = rule_snapshot["sha256"]
 
-    configuration = runtime_config(project_dir, use_dependencies=not args.skip_dependencies)
+    configuration = runtime_config(
+        project_dir, use_dependencies=not args.skip_dependencies
+    )
 
     if args.auto or args.manual:
         try:
@@ -530,16 +560,23 @@ def main():
             record_id = event.get("record_id")
 
             if not isinstance(record_id, str) or not record_id.strip():
-                parser.error(f"Session event #{number} must include a non-empty record_id")
+                parser.error(
+                    f"Session event #{number} must include a non-empty record_id"
+                )
 
             if record_id in seen_record_ids:
-                parser.error(f"Session event #{number} has duplicate record_id: {record_id!r}")
+                parser.error(
+                    f"Session event #{number} has duplicate record_id: {record_id!r}"
+                )
 
             seen_record_ids.add(record_id)
 
             if session_metadata is None:
                 event["source"] = config_handler(
-                    event["channel"], event["provider"], configuration, event["event_id"]
+                    event["channel"],
+                    event["provider"],
+                    configuration,
+                    event["event_id"],
                 )
             else:
                 source = event.get("source")
@@ -553,7 +590,9 @@ def main():
                     value = event.get(field)
 
                     if not isinstance(value, str) or not value.strip():
-                        parser.error(f"Session event #{number}: {field} must be a non-empty string")
+                        parser.error(
+                            f"Session event #{number}: {field} must be a non-empty string"
+                        )
 
                 expected_source = config_handler(
                     event["channel"],
@@ -609,12 +648,19 @@ def main():
                 execution_log_base = scenario.get("execution_log_base")
 
                 if execution_log_base == "session":
-                    if execution_log_path.is_absolute() or ".." in execution_log_path.parts:
-                        parser.error("Session execution_log must be a relative path without '..'")
+                    if (
+                        execution_log_path.is_absolute()
+                        or ".." in execution_log_path.parts
+                    ):
+                        parser.error(
+                            "Session execution_log must be a relative path without '..'"
+                        )
 
                     execution_log_path = args.session / execution_log_path
                 elif execution_log_base is not None:
-                    parser.error(f"Unsupported execution_log_base: {execution_log_base!r}")
+                    parser.error(
+                        f"Unsupported execution_log_base: {execution_log_base!r}"
+                    )
 
             if not execution_log_path.is_file():
                 parser.error(
@@ -632,7 +678,9 @@ def main():
                     matching_runs.append(row)
 
             if len(matching_runs) != 1:
-                parser.error(f"Expected one matching execution record; found {len(matching_runs)}")
+                parser.error(
+                    f"Expected one matching execution record; found {len(matching_runs)}"
+                )
 
             at_run = matching_runs[0]
             correlation = correlate_processes(at_run, events)
@@ -645,7 +693,11 @@ def main():
             )
         except TelemetryNotReady as exc:
             emit_preflight(
-                {"status": "blocked", "stage": "telemetry_preflight", "telemetry": exc.report},
+                {
+                    "status": "blocked",
+                    "stage": "telemetry_preflight",
+                    "telemetry": exc.report,
+                },
                 "Execution / preflight",
                 verbosity=args.verbose,
                 json_output="--json" in sys.argv or "--atomic-plan" in sys.argv,
@@ -702,7 +754,11 @@ def main():
             )
         except TelemetryNotReady as exc:
             emit_preflight(
-                {"status": "blocked", "stage": "telemetry_preflight", "telemetry": exc.report},
+                {
+                    "status": "blocked",
+                    "stage": "telemetry_preflight",
+                    "telemetry": exc.report,
+                },
                 "Execution / preflight",
                 verbosity=args.verbose,
                 json_output="--json" in sys.argv or "--atomic-plan" in sys.argv,
@@ -745,12 +801,16 @@ def main():
     else:
         raw_xml = load_xml_file(str(project_dir / configuration["events"]["file_path"]))
         events = process_events(raw_xml, configuration)
-        atomic_log = load_csv_file(str(project_dir / configuration["atomic"]["log_path"]))
+        atomic_log = load_csv_file(
+            str(project_dir / configuration["atomic"]["log_path"])
+        )
         linked_runs = link_atomic_runs(atomic_log, events, configuration["correlation"])
 
     if (args.session is not None or args.auto) and (not manual_session):
         if correlation is None or at_run is None or scenario is None:
-            raise ValueError("Automatic session is missing its scenario or correlation result")
+            raise ValueError(
+                "Automatic session is missing its scenario or correlation result"
+            )
 
         correlation_status = correlation["correlation_status"]
         root_candidates = correlation["root_candidates"]
@@ -792,7 +852,9 @@ def main():
 
     if test_case is not None:
         try:
-            case_evaluation = evaluate_test_case(test_case, session_metadata, events, event_results)
+            case_evaluation = evaluate_test_case(
+                test_case, session_metadata, events, event_results
+            )
         except ValueError as e:
             parser.error(f"Cannot evaluate test case: {e}")
 
@@ -809,7 +871,9 @@ def main():
 
     if session_metadata is not None:
         analysis_session_id = session_metadata["session_id"]
-        profile_basis = "saved_event_sources" if analysis_mode == "replay" else "live_profiles"
+        profile_basis = (
+            "saved_event_sources" if analysis_mode == "replay" else "live_profiles"
+        )
         analysis_profiles = deepcopy(session_metadata["profiles_snapshot"])
     else:
         analysis_session_id = (
@@ -818,7 +882,9 @@ def main():
             else None
         )
         profile_basis = (
-            "legacy_current_config" if analysis_mode == "replay" else "file_current_config"
+            "legacy_current_config"
+            if analysis_mode == "replay"
+            else "file_current_config"
         )
         analysis_profiles = deepcopy(
             {"defaults": configuration["defaults"], "sources": configuration["sources"]}
@@ -841,7 +907,11 @@ def main():
     report["Event Evidence"] = {event["record_id"]: deepcopy(event) for event in events}
     report["Detection Context"] = build_detection_context(
         events,
-        {"rule": {result["Log Record ID"]: result["Selection"] for result in event_results}},
+        {
+            "rule": {
+                result["Log Record ID"]: result["Selection"] for result in event_results
+            }
+        },
     )
 
     if manual_session:
@@ -850,12 +920,16 @@ def main():
 
         saved_test_context = scenario.get("test_context")
 
-        if saved_test_context is not None and (not isinstance(saved_test_context, dict)):
+        if saved_test_context is not None and (
+            not isinstance(saved_test_context, dict)
+        ):
             parser.error("Manual scenario test_context must be a JSON object or null")
 
         report["Manual Test Context"] = deepcopy(saved_test_context)
         collection_status = (
-            session_metadata["collection"]["status"] if session_metadata is not None else None
+            session_metadata["collection"]["status"]
+            if session_metadata is not None
+            else None
         )
         report["Expectation Evaluation"] = evaluate_manual_expectation(
             saved_test_context,
@@ -866,9 +940,13 @@ def main():
         report["Session"] = {
             "Session ID": scenario.get("session_id"),
             "Mode": "manual",
-            "Collection Status": collection_status if collection_status is not None else "unknown",
+            "Collection Status": (
+                collection_status if collection_status is not None else "unknown"
+            ),
             "Configured Channels": scenario.get("channels", []),
-            "Events by Channel": summarize_channels(events, scenario.get("channels", [])),
+            "Events by Channel": summarize_channels(
+                events, scenario.get("channels", [])
+            ),
             "Stop Reason": scenario.get("stop_reason"),
             "Analysis Mode": "replay" if args.session is not None else "live",
             "Ready Received At UTC": scenario.get("ready_received_at"),
@@ -888,7 +966,11 @@ def main():
         report["Atomic Lifecycle"]["detection"] = detection_outcome(
             correlation,
             event_results,
-            session_metadata.get("collection", {}).get("status") if session_metadata else None,
+            (
+                session_metadata.get("collection", {}).get("status")
+                if session_metadata
+                else None
+            ),
         )
 
         if args.auto:
@@ -906,7 +988,9 @@ def main():
             )
 
     if session_metadata and session_metadata.get("telemetry_readiness"):
-        report["Telemetry Readiness"] = deepcopy(session_metadata["telemetry_readiness"])
+        report["Telemetry Readiness"] = deepcopy(
+            session_metadata["telemetry_readiness"]
+        )
 
     reports_dir = project_dir / configuration["paths"]["reports_dir"]
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -915,7 +999,9 @@ def main():
     html_output_path = output_path.with_suffix(".html")
     save_report_html(report, html_output_path)
     show_correlation = args.show_correlation and (not manual_session)
-    metadata_view = build_report_metadata_view(report, show_correlation=show_correlation)
+    metadata_view = build_report_metadata_view(
+        report, show_correlation=show_correlation
+    )
     evidence_view = build_event_review_view(report)
     views: list[RenderableType] = [metadata_view]
 

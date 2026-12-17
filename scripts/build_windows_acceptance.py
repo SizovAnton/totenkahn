@@ -57,7 +57,11 @@ def snapshot(root):
     paths.extend(p for p in (root / "docs").rglob("*.md") if p.is_file())
 
     paths.extend(
-        (p for p in (root / "examples").rglob("*") if p.is_file() and "__pycache__" not in p.parts),
+        (
+            p
+            for p in (root / "examples").rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        ),
     )
     paths.extend(
         (
@@ -126,7 +130,9 @@ def package_release(root, build, baseline):
         raise ValueError("Source inputs changed during the build; start a new build")
 
     for gate in ("quality", "source-checks"):
-        gate_report = json.loads((build / gate / "report.json").read_text(encoding="utf-8"))
+        gate_report = json.loads(
+            (build / gate / "report.json").read_text(encoding="utf-8")
+        )
 
         if gate_report.get("status") != "passed":
             raise ValueError("Required build gate did not pass: " + gate)
@@ -197,14 +203,20 @@ def package_release(root, build, baseline):
         notices.append(name + " " + dist.version)
 
         for entry in dist.files or []:
-            if any((token in entry.name.lower() for token in ("license", "copying", "notice"))):
+            if any(
+                (
+                    token in entry.name.lower()
+                    for token in ("license", "copying", "notice")
+                )
+            ):
                 source = Path(str(dist.locate_file(entry)))
 
                 if source.is_file():
                     folder = licenses / name
                     folder.mkdir(exist_ok=True)
                     shutil.copy2(
-                        source, folder / (str(len(list(folder.iterdir()))) + "-" + entry.name)
+                        source,
+                        folder / (str(len(list(folder.iterdir()))) + "-" + entry.name),
                     )
 
     shutil.copy2(Path(sys.base_prefix) / "LICENSE.txt", licenses / "Python-LICENSE.txt")
@@ -275,7 +287,12 @@ def main():
     build = (
         ROOT
         / "build"
-        / ("windows-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6])
+        / (
+            "windows-"
+            + datetime.now().strftime("%Y%m%d-%H%M%S")
+            + "-"
+            + uuid4().hex[:6]
+        )
     )
     build.mkdir(parents=True)
     print(f"Build directory: {build}", flush=True)
@@ -292,7 +309,9 @@ def main():
             json.dumps(snapshot(ROOT), indent=2),
             encoding="utf-8",
         )
-        run_step([sys.executable, "-m", "venv", build / "venv"], build / "01-venv.log", ROOT)
+        run_step(
+            [sys.executable, "-m", "venv", build / "venv"], build / "01-venv.log", ROOT
+        )
         python = build / "venv/Scripts/python.exe"
         run_step(
             [
@@ -311,7 +330,13 @@ def main():
         run_step([python, "-m", "pip", "check"], build / "03-pip-check.log", ROOT)
         run_step([python, "-m", "pip", "freeze"], build / "build-environment.txt", ROOT)
         run_step(
-            [python, "-B", ROOT / "scripts/check_quality.py", "--output-dir", build / "quality"],
+            [
+                python,
+                "-B",
+                ROOT / "scripts/check_quality.py",
+                "--output-dir",
+                build / "quality",
+            ],
             build / "04-quality.log",
             ROOT,
         )
@@ -391,7 +416,9 @@ def main():
         )
         report["ci_report"] = str(build / "ci/report.json")
         run_step(
-            [release / "totenkahn.exe", "test", "auto", "--help"], build / "06-test-help.log", ROOT
+            [release / "totenkahn.exe", "test", "auto", "--help"],
+            build / "06-test-help.log",
+            ROOT,
         )
         run_step(
             [
@@ -408,7 +435,9 @@ def main():
             ROOT,
         )
         run_step(
-            [release / "totenkahn.exe", "self-test", "--help"], build / "06-offline-help.log", ROOT
+            [release / "totenkahn.exe", "self-test", "--help"],
+            build / "06-offline-help.log",
+            ROOT,
         )
         run_step(
             [
@@ -425,7 +454,36 @@ def main():
             ROOT,
         )
         report["operations_report"] = str(build / "operations-smoke/report.json")
-        report["test_cli_checks"] = {"help": "passed", "replay": "passed", "live": "not_tested"}
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "self-test",
+                "capacity",
+                "--sizes",
+                "1000",
+                "--time-budget",
+                "300",
+                "--max-output-mib",
+                "512",
+                "--output-dir",
+                build / "capacity-smoke",
+                "--json",
+            ],
+            build / "06-capacity.log",
+            ROOT,
+            timeout=360,
+        )
+        capacity = json.loads(
+            (build / "capacity-smoke/report.json").read_text(encoding="utf-8")
+        )
+        if capacity["status"] != "passed" or capacity["completed_sizes"] != [1000]:
+            raise ValueError("Frozen capacity acceptance did not complete")
+        report["capacity_report"] = str(build / "capacity-smoke/report.json")
+        report["test_cli_checks"] = {
+            "help": "passed",
+            "replay": "passed",
+            "live": "not_tested",
+        }
         run_step(
             [
                 release / "totenkahn.exe",
@@ -442,7 +500,13 @@ def main():
             ROOT,
         )
         run_step(
-            [release / "totenkahn.exe", "dump", "verify", build / "evidence-smoke", "--json"],
+            [
+                release / "totenkahn.exe",
+                "dump",
+                "verify",
+                build / "evidence-smoke",
+                "--json",
+            ],
             build / "08-evidence-verify.log",
             ROOT,
         )
@@ -553,7 +617,13 @@ def main():
             ROOT,
         )
         run_step(
-            [release / "totenkahn.exe", "case", "verify", build / "case-smoke", "--json"],
+            [
+                release / "totenkahn.exe",
+                "case",
+                "verify",
+                build / "case-smoke",
+                "--json",
+            ],
             build / "16-case-verify.log",
             ROOT,
         )
@@ -664,7 +734,10 @@ def main():
             ROOT,
         )
 
-        for name, row, expected in [("positive", "1", "match"), ("negative", "2", "no-match")]:
+        for name, row, expected in [
+            ("positive", "1", "match"),
+            ("negative", "2", "no-match"),
+        ]:
             run_step(
                 [
                     release / "totenkahn.exe",
@@ -726,7 +799,9 @@ def main():
             build / "26-finding-ci.log",
             ROOT,
         )
-        positive = json.loads((build / "finding-ci/report.json").read_text(encoding="utf-8"))
+        positive = json.loads(
+            (build / "finding-ci/report.json").read_text(encoding="utf-8")
+        )
 
         if positive["status"] != "passed" or positive["jobs"][0]["counts"] != {
             "regressed": 0,
@@ -734,7 +809,9 @@ def main():
             "insufficient": 0,
             "cases": 2,
         }:
-            raise ValueError("Finding CI fixture did not prove both reviewed expectations")
+            raise ValueError(
+                "Finding CI fixture did not prove both reviewed expectations"
+            )
 
         negative_config = json.loads(
             (build / "finding-bundle/pipeline.json").read_text(encoding="utf-8")
@@ -764,7 +841,10 @@ def main():
             (build / "finding-negative-ci/report.json").read_text(encoding="utf-8")
         )
 
-        if negative["status"] != "failed" or negative["jobs"][0]["counts"]["regressed"] != 1:
+        if (
+            negative["status"] != "failed"
+            or negative["jobs"][0]["counts"]["regressed"] != 1
+        ):
             raise ValueError(
                 "Finding negative control did not reject the intentional rule regression"
             )
@@ -823,15 +903,21 @@ def main():
                     ROOT,
                     allowed=(3,) if source_name == "conflict" else (0,),
                 )
-                checked = json.loads((output / "report.json").read_text(encoding="utf-8"))
+                checked = json.loads(
+                    (output / "report.json").read_text(encoding="utf-8")
+                )
                 item = checked["rules"][0]
                 expected = 0 if source_name == "conflict" else 1
 
                 if item["readiness"]["fully_evaluable"] != expected:
-                    raise ValueError("Frozen source readiness did not match the fixture")
+                    raise ValueError(
+                        "Frozen source readiness did not match the fixture"
+                    )
 
                 if not preflight and item["counts"] != (
-                    {"insufficient_data": 1} if source_name == "conflict" else {"match": 1}
+                    {"insufficient_data": 1}
+                    if source_name == "conflict"
+                    else {"match": 1}
                 ):
                     raise ValueError("Frozen source parity or conflict control failed")
 
@@ -844,7 +930,12 @@ def main():
 
         input_checks = {}
 
-        for filename in ("events.csv", "events.tsv", "events.csv.gz", "events.jsonl.gz"):
+        for filename in (
+            "events.csv",
+            "events.tsv",
+            "events.csv.gz",
+            "events.jsonl.gz",
+        ):
             name = filename.replace(".", "-")
             dataset = build / ("input-" + name)
             run_step(
@@ -888,7 +979,11 @@ def main():
             )
             checked = json.loads((output / "report.json").read_text(encoding="utf-8"))
 
-            if checked["rules"][0]["counts"] != {"match": 1, "no_match": 1, "insufficient_data": 1}:
+            if checked["rules"][0]["counts"] != {
+                "match": 1,
+                "no_match": 1,
+                "insufficient_data": 1,
+            }:
                 raise ValueError("Frozen input format/value operator control failed")
 
             if checked["rules"][0]["readiness"]["fully_evaluable"] != 2:
@@ -897,6 +992,95 @@ def main():
             input_checks[filename] = str(output / "report.json")
 
         report["input_value_reports"] = input_checks
+
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "self-test",
+                "multihost",
+                "--output-dir",
+                build / "multihost-smoke",
+                "--json",
+            ],
+            build / "33-multihost-smoke.log",
+            ROOT,
+        )
+        multi = json.loads(
+            (build / "multihost-smoke/report.json").read_text(encoding="utf-8")
+        )
+        if (
+            multi["status"] != "passed"
+            or len(multi["checks"]) != 6
+            or any(c["status"] != "passed" for c in multi["checks"])
+        ):
+            raise ValueError("Frozen multi-host evidence acceptance failed")
+        report["multihost_report"] = str(build / "multihost-smoke/report.json")
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "self-test",
+                "rules",
+                "--output-dir",
+                build / "rules-smoke",
+                "--json",
+            ],
+            build / "34-rules-smoke.log",
+            ROOT,
+        )
+        semantic = json.loads(
+            (build / "rules-smoke/report.json").read_text(encoding="utf-8")
+        )
+        if (
+            semantic["status"] != "passed"
+            or len(semantic["checks"]) != 14
+            or any(c["status"] != "passed" for c in semantic["checks"])
+        ):
+            raise ValueError("Frozen rule semantic acceptance failed")
+        report["rule_contract_report"] = str(build / "rules-smoke/report.json")
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "self-test",
+                "scenarios",
+                "--output-dir",
+                build / "scenarios-smoke",
+                "--json",
+            ],
+            build / "35-scenarios-smoke.log",
+            ROOT,
+        )
+        scenarios = json.loads(
+            (build / "scenarios-smoke/report.json").read_text(encoding="utf-8")
+        )
+        if (
+            scenarios["status"] != "passed"
+            or len(scenarios["checks"]) != 8
+            or any(c["status"] != "passed" for c in scenarios["checks"])
+        ):
+            raise ValueError("Frozen scenario acceptance failed")
+        report["scenario_report"] = str(build / "scenarios-smoke/report.json")
+        run_step(
+            [
+                release / "totenkahn.exe",
+                "self-test",
+                "alerts",
+                "--output-dir",
+                build / "alerts-smoke",
+                "--json",
+            ],
+            build / "36-alerts-smoke.log",
+            ROOT,
+        )
+        alerts = json.loads(
+            (build / "alerts-smoke/report.json").read_text(encoding="utf-8")
+        )
+        if (
+            alerts["status"] != "passed"
+            or len(alerts["checks"]) != 12
+            or any(c["status"] != "passed" for c in alerts["checks"])
+        ):
+            raise ValueError("Frozen actual-alert contract controls failed")
+        report["alert_contract_report"] = str(build / "alerts-smoke/report.json")
 
         code = run_step(
             [
@@ -917,7 +1101,9 @@ def main():
             timeout=3600,
             allowed=(0, 1, 2, 3, 130),
         )
-        acceptance = json.loads((build / "acceptance/report.json").read_text(encoding="utf-8"))
+        acceptance = json.loads(
+            (build / "acceptance/report.json").read_text(encoding="utf-8")
+        )
         expected_codes = STATUS_CODES
 
         if expected_codes.get(acceptance["status"]) != code:

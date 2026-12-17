@@ -29,7 +29,8 @@ def validate_html(path):
     text = path.read_text(encoding="utf-8")
     parser.feed(text)
     require(
-        {"decision-explanation", "decision-chain", "recorded-evaluation"} <= parser.classes,
+        {"decision-explanation", "decision-chain", "recorded-evaluation"}
+        <= parser.classes,
         f"New explanation UI is missing: {path}",
     )
 
@@ -56,12 +57,18 @@ def verify_preserved(directory, expected):
 def validate_ordinary(data, html):
     require(data["Analysis"]["mode"] == "replay", "Expected a replay report")
     require(
-        data["Events Summary"] == {"Total Events": 3, "Match": 1, "Unmatch": 2, "Skipped": 0},
+        data["Events Summary"]
+        == {"Total Events": 3, "Match": 1, "Unmatch": 1, "Skipped": 1},
         "Unexpected ordinary rule decisions",
     )
     require(
         data["Test Case Evaluation"]["status"] == "met",
         "Selected positive test expectation was not met",
+    )
+    require(
+        data["Decision Summary"]
+        == {"match": 1, "no_match": 1, "insufficient_data": 1, "not_applicable": 0},
+        "Expected a distinct insufficient-data decision for the missing field",
     )
     selected = {}
 
@@ -74,7 +81,7 @@ def validate_ordinary(data, html):
         (
             (selected["positive"]["Selection"] is True)
             and (selected["negative"]["Selection"] is False)
-            and (selected["insufficient"]["Selection"] is False)
+            and (selected["insufficient"]["Selection"] is None)
         ),
         "Wrong per-event decisions",
     )
@@ -84,7 +91,9 @@ def validate_ordinary(data, html):
     )
     missing = selected["insufficient"]["Checks"]["selection"]["CommandLine|contains"]
     require(
-        missing["Field Present"] is False and missing["Matched"] is False,
+        missing["Field Present"] is False
+        and missing["Matched"] is None
+        and missing["Unknown"] is True,
         "Missing field was not recorded distinctly",
     )
     require(
@@ -96,7 +105,11 @@ def validate_ordinary(data, html):
 def validate_regression(data, html):
     require(
         {c["case_id"]: c["comparison"] for c in data["cases"]}
-        == {"positive": "improved", "negative": "regressed", "insufficient": "insufficient_data"},
+        == {
+            "positive": "improved",
+            "negative": "regressed",
+            "insufficient": "insufficient_data",
+        },
         "Regression expectations changed unexpectedly",
     )
     require(
@@ -106,7 +119,13 @@ def validate_regression(data, html):
 
 
 def run_application_reports(
-    target, work, timeout, app_command=None, *, skip_dependencies=True, reports_directory=None
+    target,
+    work,
+    timeout,
+    app_command=None,
+    *,
+    skip_dependencies=True,
+    reports_directory=None,
 ):
     command = [
         *(app_command or [str(target / "totenkahn.exe")]),
@@ -175,7 +194,11 @@ def run_application_reports(
         text = " ".join(stdout.read_text(encoding="utf-8", errors="replace").split())
         require("Event decision:" in text, f"{name}: CLI explanation is missing")
 
-        return {"exit_code": completed.returncode, "stdout": str(stdout), "stderr": str(stderr)}
+        return {
+            "exit_code": completed.returncode,
+            "stdout": str(stdout),
+            "stderr": str(stderr),
+        }
 
     ordinary = run(
         "ordinary-replay",
@@ -192,12 +215,12 @@ def run_application_reports(
     require(len(created) == 1, "Expected exactly one ordinary JSON report")
     ordinary_json = created.pop()
     ordinary_html = ordinary_json.with_suffix(".html")
+    shutil.copy2(ordinary_json, artifact_dir / "ordinary.json")
+    shutil.copy2(ordinary_html, artifact_dir / "ordinary.html")
     validate_ordinary(
         json.loads(ordinary_json.read_text(encoding="utf-8")),
         validate_html(ordinary_html),
     )
-    shutil.copy2(ordinary_json, artifact_dir / "ordinary.json")
-    shutil.copy2(ordinary_html, artifact_dir / "ordinary.html")
     regression = run(
         "regression-replay",
         [
@@ -211,7 +234,9 @@ def run_application_reports(
             str(reports / "acceptance-regression"),
         ],
     )
-    generated = list((reports / "acceptance-regression").glob("regression-*/report.json"))
+    generated = list(
+        (reports / "acceptance-regression").glob("regression-*/report.json")
+    )
     require(len(generated) == 1, "Expected exactly one regression report")
     reg_json = generated[0]
     reg_html = reg_json.with_suffix(".html")

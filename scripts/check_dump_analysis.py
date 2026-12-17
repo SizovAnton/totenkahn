@@ -66,7 +66,9 @@ detection:
 
     def ingest(self, events=None):
         self.source.write_text(
-            "\n".join((json.dumps(e) for e in (events if events is not None else self.events))),
+            "\n".join(
+                (json.dumps(e) for e in (events if events is not None else self.events))
+            ),
             encoding="utf-8",
         )
 
@@ -136,12 +138,14 @@ detection:
         del event["command_line"]
         self.ingest([event])
         self.rule.write_text(
-            self.rule.read_text().replace("condition: selection", "condition: not selection"),
+            self.rule.read_text().replace(
+                "condition: selection", "condition: not selection"
+            ),
         )
         report, rows, _ = self.analyze()
         self.assertEqual(report["status"], "needs_verification")
         self.assertEqual(rows[0]["status"], "insufficient_data")
-        self.assertTrue(rows[0]["engine_evaluation"]["Selection"])
+        self.assertIsNone(rows[0]["engine_evaluation"]["Selection"])
         self.assertTrue(rows[0]["engine_result_provisional"])
 
     def test_exists_can_intentionally_match_absence(self):
@@ -194,7 +198,9 @@ detection:
         mapping["fields"] = {"CommandLine": "/fields/nested/n"}
         self.mapping.write_text(json.dumps(mapping))
         self.rule.write_text(
-            self.rule.read_text().replace("CommandLine|contains: demo", "CommandLine: '7'"),
+            self.rule.read_text().replace(
+                "CommandLine|contains: demo", "CommandLine: '7'"
+            ),
         )
         _, rows, _ = self.analyze()
         self.assertEqual(rows[0]["status"], "match")
@@ -356,7 +362,9 @@ invalid""")
 
         path = self.root / "events.xml"
         path.write_text(
-            XML.replace('Name="Synthetic"', 'Name="Microsoft-Windows-Security-Auditing"'),
+            XML.replace(
+                'Name="Synthetic"', 'Name="Microsoft-Windows-Security-Auditing"'
+            ),
         )
         import_dump(ROOT, path, self.dataset)
         self.rule.write_text(

@@ -29,7 +29,9 @@ def resolve_dataset(value):
         return path
 
     if not re.fullmatch("[A-Za-z0-9_-]{1,80}", value):
-        raise ValueError("Use an existing dataset path or a dataset name from dump list")
+        raise ValueError(
+            "Use an existing dataset path or a dataset name from dump list"
+        )
 
     return data_root() / "evidence" / value
 
@@ -47,7 +49,16 @@ def resolve_selection(value):
 
 
 def add_analysis_filters(parser):
-    for name in ("host", "event-type", "channel", "provider", "source", "text", "start", "end"):
+    for name in (
+        "host",
+        "event-type",
+        "channel",
+        "provider",
+        "source",
+        "text",
+        "start",
+        "end",
+    ):
         parser.add_argument("--" + name)
 
     parser.add_argument("--row", type=int, action="append", default=[])
@@ -60,12 +71,25 @@ def add_analysis_filters(parser):
 
 
 def analysis_filters(args):
-    value = DECODER.decode(args.filters.read_text(encoding="utf-8-sig")) if args.filters else {}
+    value = (
+        DECODER.decode(args.filters.read_text(encoding="utf-8-sig"))
+        if args.filters
+        else {}
+    )
 
     if not isinstance(value, dict):
         raise ValueError("Filters must be a JSON object")
 
-    for key in ("host", "event_type", "channel", "provider", "source", "text", "start", "end"):
+    for key in (
+        "host",
+        "event_type",
+        "channel",
+        "provider",
+        "source",
+        "text",
+        "start",
+        "end",
+    ):
         item = getattr(args, key)
 
         if item is not None:
@@ -123,12 +147,24 @@ def dispatch(project, arguments):
         "--name",
         help="Dataset name under the private evidence directory",
     )
-    incoming.add_argument("--output-dir", type=Path, help="New external dataset directory")
+    incoming.add_argument(
+        "--output-dir", type=Path, help="New external dataset directory"
+    )
     incoming.add_argument(
         "--timeout",
         type=int,
         default=600,
         help="EVTX decoding timeout per file in seconds",
+    )
+    incoming.add_argument(
+        "--max-records",
+        type=int,
+        help="Stop before processing more than this many records; retain incomplete evidence",
+    )
+    incoming.add_argument(
+        "--max-source-mib",
+        type=int,
+        help="Cumulative source-byte budget, checked before each file copy; not an output disk quota",
     )
     incoming.add_argument("--json", action="store_true")
 
@@ -226,6 +262,8 @@ def dispatch(project, arguments):
                 "reason",
                 "errors",
                 "persistence_error",
+                "resource_limit",
+                "coverage",
             )
             if key in report
         }
@@ -233,7 +271,10 @@ def dispatch(project, arguments):
         result["report"] = str(args.output_dir.resolve() / "report.html")
     elif args.action == "preview":
         result = preview_source(
-            args.source, profile=args.profile, limit=args.limit, reader_options=reader_options
+            args.source,
+            profile=args.profile,
+            limit=args.limit,
+            reader_options=reader_options,
         )
     elif args.action == "select":
         if args.name and args.output_dir:
@@ -245,7 +286,9 @@ def dispatch(project, arguments):
             parser.error("Invalid selection name")
 
         output = args.output_dir or data_root() / "selections" / name
-        result = create_selection(resolve_dataset(args.dataset), output, analysis_filters(args))
+        result = create_selection(
+            resolve_dataset(args.dataset), output, analysis_filters(args)
+        )
         result["selection_directory"] = str(output.resolve())
     elif args.action == "selections":
         items = []
@@ -264,7 +307,9 @@ def dispatch(project, arguments):
 
         result = {"status": "passed", "selections": items}
     elif args.action == "analyze":
-        output = args.output_dir or data_root() / "reports" / ("dump-" + uuid4().hex[:12])
+        output = args.output_dir or data_root() / "reports" / (
+            "dump-" + uuid4().hex[:12]
+        )
         report = analyze_dump(
             project,
             resolve_dataset(args.dataset),
@@ -291,10 +336,15 @@ def dispatch(project, arguments):
         if args.name and args.output_dir:
             parser.error("--name and --output-dir are mutually exclusive")
 
-        name = args.name or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
+        name = (
+            args.name
+            or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
+        )
 
         if not re.fullmatch("[A-Za-z0-9_-]{1,80}", name):
-            parser.error("Dataset name must contain 1..80 letters, digits, underscores or hyphens")
+            parser.error(
+                "Dataset name must contain 1..80 letters, digits, underscores or hyphens"
+            )
 
         output = args.output_dir or data_root() / "evidence" / name
         report = import_dump(
@@ -304,6 +354,8 @@ def dispatch(project, arguments):
             profile=args.profile,
             reader_options=reader_options,
             timeout=args.timeout,
+            max_records=args.max_records,
+            max_source_mib=args.max_source_mib,
             progress=lambda message: print(message, file=sys.stderr, flush=True),
         )
         result = {
@@ -316,6 +368,8 @@ def dispatch(project, arguments):
                 "reason",
                 "errors",
                 "persistence_error",
+                "resource_limit",
+                "coverage",
             )
             if key in report
         }
@@ -340,7 +394,9 @@ def dispatch(project, arguments):
                     },
                 )
             except (OSError, ValueError, KeyError) as exc:
-                items.append({"path": str(path.parent), "status": "error", "reason": str(exc)})
+                items.append(
+                    {"path": str(path.parent), "status": "error", "reason": str(exc)}
+                )
 
         result = {"status": "passed", "datasets": items}
     else:
@@ -423,7 +479,10 @@ def dispatch(project, arguments):
         }
 
     emit_result(
-        result, "Evidence / " + args.action, json_output=args.json, human_payload=human_result
+        result,
+        "Evidence / " + args.action,
+        json_output=args.json,
+        human_payload=human_result,
     )
 
     return {

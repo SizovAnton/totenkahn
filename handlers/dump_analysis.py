@@ -1,4 +1,5 @@
 from collections import Counter
+from handlers.rule_contract import CONTRACT_ID, RuleValidationError
 from hashlib import sha256
 import json
 import os
@@ -33,14 +34,21 @@ ALIASES = {
 
 def load_mapping(path):
     if path is None:
-        return {"schema_version": 1, "id": "builtin-dump-v1", "logsource": {}, "fields": {}}
+        return {
+            "schema_version": 1,
+            "id": "builtin-dump-v1",
+            "logsource": {},
+            "fields": {},
+        }
 
     value = DECODER.decode(Path(path).read_text(encoding="utf-8-sig"))
 
     if (not isinstance(value, dict)) or (
         set(value) != {"schema_version", "id", "logsource", "fields"}
     ):
-        raise ValueError("Analysis mapping requires schema_version, id, logsource and fields")
+        raise ValueError(
+            "Analysis mapping requires schema_version, id, logsource and fields"
+        )
 
     if (
         (type(value["schema_version"]) is not int)
@@ -77,7 +85,9 @@ def required_fields(rule):
     for block in sorted(collect_references(tree)):
         for key, expected in rule["detection"][block].items():
             parts = key.split("|")
-            fields.setdefault(parts[0], []).append({"modifiers": parts[1:], "expected": expected})
+            fields.setdefault(parts[0], []).append(
+                {"modifiers": parts[1:], "expected": expected}
+            )
 
     return fields
 
@@ -142,7 +152,9 @@ def bridge_event(row, source_file, mapping, configuration, requirements):
         present, value = pointer(event, path)
         canonical_key = path[1:] if path.count("/") == 1 else None
 
-        if canonical_key in import_mapping and (not import_mapping[canonical_key]["present"]):
+        if canonical_key in import_mapping and (
+            not import_mapping[canonical_key]["present"]
+        ):
             present, value = (False, None)
 
         trace[name] = {
@@ -159,7 +171,10 @@ def bridge_event(row, source_file, mapping, configuration, requirements):
         if imported.get("state") in {"conversion_error", "conflict"}:
             trace[name]["state"] = imported["state"]
             issues.append(
-                {"field": name, "reason": "Import conversion or source conflict requires review"}
+                {
+                    "field": name,
+                    "reason": "Import conversion or source conflict requires review",
+                }
             )
 
         for requirement in existence_modes:
@@ -177,7 +192,8 @@ def bridge_event(row, source_file, mapping, configuration, requirements):
         converted = value
 
         if type(value) is int and all(
-            not (set(req["modifiers"]) & {"gt", "gte", "lt", "lte"}) for req in existence_modes
+            not (set(req["modifiers"]) & {"gt", "gte", "lt", "lte"})
+            for req in existence_modes
         ):
             converted = str(value)
             trace[name]["conversion"] = "integer_to_decimal_string"
@@ -212,7 +228,9 @@ def bridge_event(row, source_file, mapping, configuration, requirements):
 
 
 def evaluate_row(row, source_file, rule, mapping, configuration, requirements):
-    item, compatibility = bridge_event(row, source_file, mapping, configuration, requirements)
+    item, compatibility = bridge_event(
+        row, source_file, mapping, configuration, requirements
+    )
     required_source = {
         key: value for key, value in rule["logsource"].items() if key != "definition"
     }
@@ -230,7 +248,10 @@ def evaluate_row(row, source_file, rule, mapping, configuration, requirements):
             "Declared logsource or extracted fields conflict with source evidence",
         )
     elif mismatch:
-        status, reason = ("not_applicable", "Known logsource values do not match this rule")
+        status, reason = (
+            "not_applicable",
+            "Known logsource values do not match this rule",
+        )
         evaluation = report_handler([item], rule)[0]
     elif unknown:
         status, reason = (
@@ -249,6 +270,16 @@ def evaluate_row(row, source_file, rule, mapping, configuration, requirements):
             status = "match" if evaluation["Selection"] else "no_match"
             reason = evaluation["Selection Reason"]
 
+    if evaluation is not None:
+        evaluation["Evidence Chain"]["source"].update(
+            file_id=row[2],
+            ordinal=row[3],
+            sha256=source_file["sha256"],
+            locator=json.loads(row[6]),
+        )
+        evaluation["Evidence Chain"]["mapping"] = compatibility["fields"]
+        evaluation["Evidence Chain"]["decision"] = status
+        evaluation["Evidence Chain"]["reason"] = reason
     compatibility.update(unknown_logsource=unknown, mismatched_logsource=mismatch)
 
     return {
@@ -258,7 +289,8 @@ def evaluate_row(row, source_file, rule, mapping, configuration, requirements):
         "reason": reason,
         "compatibility": compatibility,
         "engine_evaluation": evaluation,
-        "engine_result_provisional": status == "insufficient_data" and evaluation is not None,
+        "engine_result_provisional": status == "insufficient_data"
+        and evaluation is not None,
         "event": json.loads(row[4]),
         "raw": row[5],
         "locator": json.loads(row[6]),
@@ -355,7 +387,9 @@ def summary_reason(result, *, preflight=False):
             f"Input dataset status: {ready['dataset_status']}; source coverage remains limited."
         )
     if not preflight:
-        parts.append("See evidence pages for individual field checks and condition explanations.")
+        parts.append(
+            "See evidence pages for individual field checks and condition explanations."
+        )
     return " ".join(parts)
 
 
@@ -371,7 +405,13 @@ def run_rule(
     preflight_only=False,
 ):
     output.mkdir()
-    result = {"path": str(rule_path), "status": "error", "counts": {}, "pages": []}
+    result = {
+        "path": str(rule_path),
+        "status": "error",
+        "counts": {},
+        "pages": [],
+        "rule_contract": CONTRACT_ID,
+    }
     counts = Counter()
 
     try:
@@ -407,7 +447,9 @@ def run_rule(
             )
 
         if preflight_only:
-            result.update(status=result["readiness"]["status"], scope="preflight_only_no_matching")
+            result.update(
+                status=result["readiness"]["status"], scope="preflight_only_no_matching"
+            )
             result["reason"] = summary_reason(result, preflight=True)
             (output / "report.json").write_text(
                 json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -422,23 +464,40 @@ def run_rule(
             try:
                 for row in selected_rows(connection, selection, saved):
                     record = evaluate_row(
-                        row, saved["sources"][row[2]], rule, mapping, configuration, requirements
+                        row,
+                        saved["sources"][row[2]],
+                        rule,
+                        mapping,
+                        configuration,
+                        requirements,
                     )
                     events.write(canonical(record) + "\n")
                     pages.append(record)
                     counts[record["status"]] += 1
 
                     if progress and sum(counts.values()) % 1000 == 0:
-                        progress(f"{rule_path.name}: {sum(counts.values())} events evaluated")
+                        progress(
+                            f"{rule_path.name}: {sum(counts.values())} events evaluated"
+                        )
             finally:
                 result["pages"] = pages.names
 
         assessed = counts["match"] + counts["no_match"]
         result["status"] = (
-            "needs_verification" if not assessed or counts["insufficient_data"] else "passed"
+            "needs_verification"
+            if not assessed or counts["insufficient_data"]
+            else "passed"
         )
         result["scope"] = (
             "Rule decisions on selected evidence, not test expectations, threat verdicts or SIEM alerts"
+        )
+    except RuleValidationError as exc:
+        result.update(
+            status="error",
+            category=exc.category,
+            location=exc.location,
+            reason=str(exc),
+            error_type=type(exc).__name__,
         )
     except KeyboardInterrupt:
         result.update(
@@ -456,7 +515,9 @@ def run_rule(
         result["events_sha256"] = file_hash(output / "events.jsonl")
 
     result["html_sha256"] = {
-        name: file_hash(output / name) for name in result["pages"] if (output / name).is_file()
+        name: file_hash(output / name)
+        for name in result["pages"]
+        if (output / name).is_file()
     }
     (output / "report.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False),
@@ -559,12 +620,18 @@ def analyze_dump(
         else:
             saved = load_selection(dataset, selection)
             local_selection.mkdir()
-            shutil.copy2(Path(selection) / "selection.json", local_selection / "selection.json")
-            shutil.copy2(Path(selection) / "members.jsonl", local_selection / "members.jsonl")
+            shutil.copy2(
+                Path(selection) / "selection.json", local_selection / "selection.json"
+            )
+            shutil.copy2(
+                Path(selection) / "members.jsonl", local_selection / "members.jsonl"
+            )
             load_selection(dataset, local_selection)
 
         report["selection"] = saved
-        report["selection_manifest_sha256"] = file_hash(local_selection / "selection.json")
+        report["selection_manifest_sha256"] = file_hash(
+            local_selection / "selection.json"
+        )
         connection, _ = read_index(dataset)
 
         for index, path in enumerate(paths, 1):
@@ -603,7 +670,10 @@ def analyze_dump(
                     "needs_verification"
                     if (
                         ("needs_verification" in statuses)
-                        or (saved["dataset_status"] not in {"passed", "passed_with_warnings"})
+                        or (
+                            saved["dataset_status"]
+                            not in {"passed", "passed_with_warnings"}
+                        )
                     )
                     else "passed"
                 )

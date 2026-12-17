@@ -13,6 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_evidence import EvidenceTests
 from check_dump_analysis import DumpAnalysisTests
 from check_cases import CaseTests
+from check_multihost import MultiHostTests
+from check_rule_contract import RuleContractTests
+from check_scenarios import ScenarioTests
+from check_alert_validation import AlertValidationTests
 from check_hunts import HuntTests
 from check_findings import FindingTests
 from check_terminal import TerminalTests
@@ -28,6 +32,7 @@ from check_test_cli import TestWorkflowTests
 from check_preflight_display import PreflightDisplayTests
 from check_offline_acceptance import OfflineAcceptanceTests
 from check_operations import OperationsTests
+from check_capacity import CapacityTests
 from check_atomic_lifecycle import AtomicLifecycleTests
 from check_telemetry import TelemetryTests
 from check_stability import StabilityTests
@@ -64,7 +69,9 @@ def acceptance(release, cache, work, timeout):
         (work / (name + ".stdout.txt")).write_bytes(completed.stdout)
         (work / (name + ".stderr.txt")).write_bytes(completed.stderr)
         report = json.loads(completed.stdout.decode("utf-8-sig"))
-        steps.append({"step": name, "exit_code": completed.returncode, "report": report})
+        steps.append(
+            {"step": name, "exit_code": completed.returncode, "report": report}
+        )
 
         if completed.returncode != expected:
             raise ValueError(
@@ -108,7 +115,10 @@ def acceptance(release, cache, work, timeout):
         before = state_path.read_bytes()
         invoke("dry-run", ["uninstall", "--target-dir", str(target), "--dry-run"])
 
-        if before != state_path.read_bytes() or not (target / "totenkahn.exe").is_file():
+        if (
+            before != state_path.read_bytes()
+            or not (target / "totenkahn.exe").is_file()
+        ):
             raise ValueError("Dry run modified the installation")
 
         invoke("uninstall", ["uninstall", "--target-dir", str(target), "--yes"])
@@ -141,7 +151,9 @@ def portable_acceptance(release, cache, work, timeout):
         raise ValueError("Portable release integrity failed")
 
     home = work / "user-data"
-    env = dict(os.environ, TOTENKAHN_HOME=str(home), PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    env = dict(
+        os.environ, TOTENKAHN_HOME=str(home), PYTHONIOENCODING="utf-8", PYTHONUTF8="1"
+    )
     steps = []
     limitations = []
 
@@ -157,7 +169,9 @@ def portable_acceptance(release, cache, work, timeout):
         (work / (name + ".stdout.txt")).write_bytes(completed.stdout)
         (work / (name + ".stderr.txt")).write_bytes(completed.stderr)
         result = json.loads(completed.stdout.decode("utf-8-sig"))
-        steps.append({"step": name, "exit_code": completed.returncode, "report": result})
+        steps.append(
+            {"step": name, "exit_code": completed.returncode, "report": result}
+        )
 
         if (result.get("status") not in STATUS_CODES) or (
             completed.returncode != status_code(result["status"])
@@ -171,7 +185,9 @@ def portable_acceptance(release, cache, work, timeout):
             if required:
                 raise ValueError(name + " did not pass; inspect " + str(work))
 
-            limitations.append({"step": name, "status": result["status"], "report": result})
+            limitations.append(
+                {"step": name, "status": result["status"], "report": result}
+            )
 
         return result
 
@@ -214,7 +230,14 @@ def portable_acceptance(release, cache, work, timeout):
 
             invoke(
                 "repeat-prepare",
-                ["dependencies", "prepare", "--yes", "--offline", "--cache", str(cache)],
+                [
+                    "dependencies",
+                    "prepare",
+                    "--yes",
+                    "--offline",
+                    "--cache",
+                    str(cache),
+                ],
             )
         else:
             steps.append(
@@ -299,7 +322,11 @@ def main():
             if args.portable
             else "installer_and_synthetic_executable_reports"
         ),
-        "not_tested": ["live_collection", "atomic_execution", "clean_machine_online_bootstrap"],
+        "not_tested": [
+            "live_collection",
+            "atomic_execution",
+            "clean_machine_online_bootstrap",
+        ],
     }
 
     try:
@@ -318,6 +345,10 @@ def main():
                         EvidenceTests,
                         DumpAnalysisTests,
                         CaseTests,
+                        MultiHostTests,
+                        RuleContractTests,
+                        ScenarioTests,
+                        AlertValidationTests,
                         HuntTests,
                         FindingTests,
                         TerminalTests,
@@ -329,6 +360,7 @@ def main():
                         PreflightDisplayTests,
                         OfflineAcceptanceTests,
                         OperationsTests,
+                        CapacityTests,
                         CITests,
                         DeliveryTests,
                         RuleRevisionTests,
@@ -343,7 +375,9 @@ def main():
             "tests": result.testsRun,
             "failures": len(result.failures),
             "errors": len(result.errors),
-            "skipped": [{"test": str(test), "reason": reason} for test, reason in result.skipped],
+            "skipped": [
+                {"test": str(test), "reason": reason} for test, reason in result.skipped
+            ],
         }
 
         if not result.wasSuccessful():
@@ -359,7 +393,9 @@ def main():
             report["status"] = "needs_verification" if result.skipped else "passed"
         elif sys.platform != "win32":
             report["status"] = "needs_verification"
-            report["pending"] = ["Real module probe and executable acceptance require Windows"]
+            report["pending"] = [
+                "Real module probe and executable acceptance require Windows"
+            ]
         else:
             try:
                 probe = check_atomic_bundle(
@@ -368,8 +404,17 @@ def main():
                     offline=True,
                     timeout_seconds=args.timeout,
                 )
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                probe = {"status": "error", "reason": str(exc), "error_type": type(exc).__name__}
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                subprocess.SubprocessError,
+            ) as exc:
+                probe = {
+                    "status": "error",
+                    "reason": str(exc),
+                    "error_type": type(exc).__name__,
+                }
 
             report["checks"]["windows_modules"] = probe
 
@@ -384,7 +429,9 @@ def main():
                 report["limitations"] = list(release_result["limitations"])
 
                 if probe["status"] != "passed":
-                    report["limitations"].append({"step": "windows_modules", "report": probe})
+                    report["limitations"].append(
+                        {"step": "windows_modules", "report": probe}
+                    )
 
                 report["status"] = (
                     "needs_verification"
@@ -392,7 +439,9 @@ def main():
                     else "passed_with_warnings" if report["limitations"] else "passed"
                 )
             elif probe["status"] != "passed":
-                report["status"] = "blocked" if probe["status"] == "blocked" else "error"
+                report["status"] = (
+                    "blocked" if probe["status"] == "blocked" else "error"
+                )
             else:
                 report["checks"]["windows_release"] = acceptance(
                     args.release_dir, args.cache.resolve(), work, args.timeout
@@ -400,7 +449,9 @@ def main():
                 report["status"] = "needs_verification" if result.skipped else "passed"
 
             if result.skipped:
-                report["pending"] = ["Resolve or review skipped platform-specific regression tests"]
+                report["pending"] = [
+                    "Resolve or review skipped platform-specific regression tests"
+                ]
     except KeyboardInterrupt:
         report.update(
             status="interrupted",
@@ -428,7 +479,9 @@ def main():
                 "artifacts": str(work),
                 "reason": report.get("reason"),
                 "pending": report.get("pending", []),
-                "checks": {key: value["status"] for key, value in report["checks"].items()},
+                "checks": {
+                    key: value["status"] for key, value in report["checks"].items()
+                },
             },
             ensure_ascii=False,
             indent=2,

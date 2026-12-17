@@ -1,13 +1,19 @@
 import argparse
+import sys
 from typing import NoReturn
 
 SCENARIOS = {
-    "self-test": "self-test operations --events 5000\n  self-test offline\n  self-test offline --stage 3 --output-dir NEW_DIRECTORY",
+    "alert": "alert verify --contract run.json --events events.json --alerts alerts.json --output-dir NEW_DIR\n  self-test alerts --output-dir NEW_DIR",
+    "scenario": "scenario inspect scenario.json\n  scenario run CASE --spec scenario.json --contract collection.json",
+    "rule": "rule inspect RULE.yaml\n  rule support",
+    "delivery": "delivery status --root DELIVERY_STORE\n  delivery test --root DELIVERY_STORE --release RELEASE_ID",
+    "doctor": "doctor --mode replay",
+    "self-test": "self-test capacity --sizes 1000 --output-dir NEW_DIRECTORY\n  self-test operations --events 5000\n  self-test offline\n  self-test offline --stage 3 --output-dir NEW_DIRECTORY",
     "test": "test auto --rule RULE.yaml --technique T1033 8\n  test manual --rule RULE.yaml\n  test replay --rule RULE.yaml --session SESSION_DIR",
     "dependencies": "dependencies status\n  dependencies prepare\n  dependencies prepare-test --technique T1033 8\n  dependencies remove --dry-run",
     "telemetry": "telemetry check --rule RULE.yaml\n  telemetry prepare --rule RULE.yaml\n  telemetry restore --dry-run",
     "dump": "dump import events.evtx --name investigation\n  dump analyze investigation --rule RULE.yaml\n  dump recover DATASET --output-dir NEW_DIRECTORY",
-    "case": 'case create --name investigation --title "Server investigation"\n  case add investigation --dataset DATASET\n  case timeline investigation',
+    "case": 'case create --name investigation --title "Server investigation"\n  case add investigation --dataset DATASET\n  case timeline investigation\n  case assess investigation --contract collection.json',
     "hunt": "hunt define CASE --name hypothesis --author ENGINEER --spec hunt.json\n  hunt run CASE --name hypothesis",
     "finding": "finding list CASE\n  finding export CASE --name FINDING --baseline baseline.yaml --candidate candidate.yaml --output-dir NEW_DIRECTORY",
     "ci": "ci --config pipeline.json --output-dir NEW_DIRECTORY\n  ci revisions --repo REPOSITORY --baseline FULL_SHA --candidate FULL_SHA --output-dir NEW_DIRECTORY",
@@ -28,7 +34,14 @@ def examples(prog):
         if name in prog.split()[1:]:
             return text
 
+    if "setup" in prog:
+        return "doctor --mode replay\n  delivery --help"
+
     return SCENARIOS["test"]
+
+
+def example_program(prog):
+    return "totenkahn-setup" if "setup" in prog else "totenkahn"
 
 
 class HelpfulParser(argparse.ArgumentParser):
@@ -39,7 +52,9 @@ class HelpfulParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
 
         if self.epilog is None:
-            self.epilog = "Examples:\n  totenkahn " + examples(self.prog)
+            self.epilog = (
+                "Examples:\n  " + example_program(self.prog) + " " + examples(self.prog)
+            )
 
     def error(self, message) -> NoReturn:
         hint = ""
@@ -47,24 +62,52 @@ class HelpfulParser(argparse.ArgumentParser):
         if "--technique" in message or "--test-number" in message:
             hint = "\n--technique expects TWO values: technique ID and positive test number. Example: --technique T1033 8\n"
 
+        if "--json" in sys.argv:
+            from handlers.cli_result import emit_result
+
+            emit_result(
+                {
+                    "status": "error",
+                    "category": "invalid_arguments",
+                    "reason": message,
+                    "next_action": hint.strip()
+                    or f"Run {self.prog} --help for valid arguments and examples.",
+                },
+                "Command error",
+                json_output=True,
+            )
+            self.exit(2)
+
         self.exit(
             2,
-            f"\nCommand error: {message}\n{hint}\nExamples:\n  totenkahn {examples(self.prog)}\n\nDetails: {self.prog} --help\n",
+            f"\nCommand error: {message}\n{hint}\nExamples:\n  {example_program(self.prog)} {examples(self.prog)}\n\nDetails: {self.prog} --help\n",
         )
 
 
 def show_overview():
     print("TOTENKAHN — choose the engineering task\n")
+    print("Rule compatibility: rule inspect RULE.yaml; rule support")
+    print(
+        "Actual alerts: alert verify --contract run.json --events events.json --alerts alerts.json\nEvent sequences: scenario run CASE --spec scenario.json --contract collection.json"
+    )
     print("Live automatic test: test auto --rule RULE.yaml --technique T1033 8")
     print("Live manual action:  test manual --rule RULE.yaml")
     print("Saved-session replay: test replay --rule RULE.yaml --session SESSION_DIR\n")
     print(
         "Live tests check readiness and ask before installing dependencies or changing audit settings."
     )
-    print("Auto additionally asks before executing Atomic. Manual/replay do not install Atomic.")
-    print("Use -y / --yes to approve scenario confirmations, including dependencies, telemetry and selected Atomic execution.")
-    print("Prerequisite installation, cleanup and Sysmon EULA acceptance remain separate options. Plan/dry-run never execute changes.")
-    print("Paths are relative to the current terminal directory; quote paths containing spaces.\n")
+    print(
+        "Auto additionally asks before executing Atomic. Manual/replay do not install Atomic."
+    )
+    print(
+        "Use -y / --yes to approve scenario confirmations, including dependencies, telemetry and selected Atomic execution."
+    )
+    print(
+        "Prerequisite installation, cleanup and Sysmon EULA acceptance remain separate options. Plan/dry-run never execute changes."
+    )
+    print(
+        "Paths are relative to the current terminal directory; quote paths containing spaces.\n"
+    )
     print(
         "Dump analysis: dump import -> dump analyze; investigation: case -> hunt -> finding; regression: ci"
     )

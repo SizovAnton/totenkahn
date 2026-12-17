@@ -21,7 +21,9 @@ def package(build, output):
     ):
         raise ValueError("Build/core acceptance did not pass")
 
-    acceptance = json.loads((build / "acceptance/report.json").read_text(encoding="utf-8"))
+    acceptance = json.loads(
+        (build / "acceptance/report.json").read_text(encoding="utf-8")
+    )
 
     if (report.get("acceptance_status") != acceptance["status"]) or (
         report["status"] != acceptance["status"]
@@ -51,7 +53,10 @@ def package(build, output):
 
     with zipfile.ZipFile(archive) as bundle:
         for name in bundle.namelist():
-            if sha256(bundle.read(name)).digest() != sha256((release / name).read_bytes()).digest():
+            if (
+                sha256(bundle.read(name)).digest()
+                != sha256((release / name).read_bytes()).digest()
+            ):
                 raise ValueError("Archive content mismatch: " + name)
 
     shutil.copy2(build / "build-report.json", output / "build-report.json")
@@ -64,6 +69,11 @@ def package(build, output):
 
     for name in (
         "operations-smoke",
+        "capacity-smoke",
+        "multihost-smoke",
+        "rules-smoke",
+        "scenarios-smoke",
+        "alerts-smoke",
         "evidence-smoke",
         "evidence-selection",
         "evidence-analysis",
@@ -113,17 +123,21 @@ First run prepares base modules only; selected test assets require explicit prep
         manifest_hash + "  release-manifest.json\n", encoding="ascii"
     )
     (output / "delivery-review.json").write_text(
-        json.dumps({
-            "schema_version": 1,
-            "release_id": manifest_hash,
-            "source_commit": verify_release(release)["source_commit"],
-            "build_status": report["build_status"],
-            "acceptance_status": report["acceptance_status"],
-            "ci_status": ci["status"],
-            "limitations": report.get("limitations", []),
-            "scope": "Internal candidate; offline delivery acceptance and operator review required before activation",
-            "publisher_authentication": "Not provided by SHA-256; obtain expected hashes from the reviewed build run",
-        }, indent=2), encoding="utf-8"
+        json.dumps(
+            {
+                "schema_version": 1,
+                "release_id": manifest_hash,
+                "source_commit": verify_release(release)["source_commit"],
+                "build_status": report["build_status"],
+                "acceptance_status": report["acceptance_status"],
+                "ci_status": ci["status"],
+                "limitations": report.get("limitations", []),
+                "scope": "Internal candidate; offline delivery acceptance and operator review required before activation",
+                "publisher_authentication": "Not provided by SHA-256; obtain expected hashes from the reviewed build run",
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )
 
     return archive

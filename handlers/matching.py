@@ -1,5 +1,6 @@
 import re
 import ipaddress
+from handlers.rule_contract import CONTRACT_ID, RuleValidationError, unsupported
 from handlers.value_operations import NUMERIC, number, network, advanced
 
 from rule_condition.collect_references import collect_references
@@ -47,7 +48,9 @@ def match_endswith(actual: str | None, expected: str) -> bool:
 
     pattern = sigma_pattern_to_regex(expected)
 
-    return re.search(pattern + "\\Z", actual, flags=re.IGNORECASE | re.DOTALL) is not None
+    return (
+        re.search(pattern + "\\Z", actual, flags=re.IGNORECASE | re.DOTALL) is not None
+    )
 
 
 def match_contains(actual: str | None, expected: str) -> bool:
@@ -67,9 +70,20 @@ def check_logsource(source: dict, requirements: dict):
             continue
 
         actual = requirements["source"].get(key)
-        checks[key] = {"Actual": actual, "Expected": expected, "Matched": actual == expected}
+        checks[key] = {
+            "Actual": actual,
+            "Expected": expected,
+            "Matched": actual == expected,
+        }
 
-    stat = all((check["Matched"] for check in checks.values()))
+    stat = (
+        False
+        if any(
+            check["Actual"] is not None and not check["Matched"]
+            for check in checks.values()
+        )
+        else None if any(check["Actual"] is None for check in checks.values()) else True
+    )
 
     return [{"Status": stat, "Checks": checks}]
 
@@ -158,10 +172,10 @@ def field_check(actual, expected, modifiers, present=True):
 
     if not present:
         return {
-            "result": False,
+            "result": None,
             "checks": [],
-            "unknown": False,
-            "reason": "Required field is missing from the event.",
+            "unknown": True,
+            "reason": "Required field is missing; absence is not a negative value. Use exists for an explicit presence check.",
         }
 
     if expected is None:
@@ -188,7 +202,12 @@ def field_check(actual, expected, modifiers, present=True):
         unknown = any(item["result"] is None for item in elements)
         matched = any(item["result"] is True for item in elements)
         checks.append(
-            {"Expected": value, "Matched": matched, "Unknown": unknown, "Elements": elements}
+            {
+                "Expected": value,
+                "Matched": matched,
+                "Unknown": unknown,
+                "Elements": elements,
+            }
         )
 
     unknown = any(item["Unknown"] for item in checks)
@@ -199,7 +218,7 @@ def field_check(actual, expected, modifiers, present=True):
     )
 
     return {
-        "result": matched,
+        "result": None if unknown else matched,
         "unknown": unknown,
         "checks": checks,
         "reason": (
@@ -215,8 +234,14 @@ def evaluate_blocks(block_definition, item):
 
     for rule_key, expected in block_definition.items():
         field, *modifiers = rule_key.split("|")
-        actual = item.get("event_id") if field == "EventID" else item["data_fields"].get(field)
-        present = "event_id" in item if field == "EventID" else field in item["data_fields"]
+        actual = (
+            item.get("event_id")
+            if field == "EventID"
+            else item["data_fields"].get(field)
+        )
+        present = (
+            "event_id" in item if field == "EventID" else field in item["data_fields"]
+        )
         checked = field_check(actual, expected, modifiers, present)
         field_checks[rule_key] = {
             "Field": field,
@@ -230,10 +255,15 @@ def evaluate_blocks(block_definition, item):
             "Reason": checked["reason"],
         }
 
-    return field_checks, all(check["Matched"] for check in field_checks.values())
+    return field_checks, (
+        None
+        if any(check["Unknown"] for check in field_checks.values())
+        else all(check["Matched"] for check in field_checks.values())
+    )
 
 
 def report_handler(items, sigma_rule):
+    validate_rule(sigma_rule)
     results = []
     detection = sigma_rule["detection"]
     tree = prepare_condition(detection, parse_condition, collect_references)
@@ -249,7 +279,9 @@ def report_handler(items, sigma_rule):
 
         if source_check["Status"] == True:
             for block_name in sorted(references):
-                field_checks, block_matched = evaluate_blocks(detection[block_name], item)
+                field_checks, block_matched = evaluate_blocks(
+                    detection[block_name], item
+                )
                 block_checks[block_name] = field_checks
                 block_results[block_name] = block_matched
 
@@ -265,9 +297,13 @@ def report_handler(items, sigma_rule):
 
         if selection is None:
             selection_reason = (
-                "Unsupported actual values prevent a confirmed rule decision."
+                "Missing or unsupported referenced values prevent a confirmed rule decision."
                 if source_check["Status"]
-                else "Condition was not evaluated because the logsource does not match the rule requirements."
+                else (
+                    "Logsource is unknown; no confirmed rule decision."
+                    if source_check["Status"] is None
+                    else "Condition was not evaluated because the logsource does not match the rule requirements."
+                )
             )
         elif selection:
             selection_reason = "The rule condition evaluated to True."
@@ -280,7 +316,22 @@ def report_handler(items, sigma_rule):
             for check in field_checks.values():
                 values[check["Field"]] = check["Actual"]
 
+        decision = (
+            "match"
+            if selection is True
+            else (
+                "no_match"
+                if selection is False
+                else (
+                    "not_applicable"
+                    if source_check["Status"] is False
+                    else "insufficient_data"
+                )
+            )
+        )
         res = {
+            "Rule Contract": CONTRACT_ID,
+            "Decision": decision,
             "Log Record ID": item["record_id"],
             "Run Reference": item.get("run_reference"),
             "Logsource": source_check,
@@ -298,12 +349,42 @@ def report_handler(items, sigma_rule):
             "Selection Reason": selection_reason,
             "Selection": selection,
         }
+        res["Evidence Chain"] = {
+            "source": {
+                "record_id": item["record_id"],
+                "run_reference": item.get("run_reference"),
+                "computer": item["computer"],
+                "channel": item["channel"],
+                "provider": item["provider"],
+            },
+            "logsource": source_check,
+            "fields": block_checks,
+            "blocks": block_results,
+            "condition": condition_explanation,
+            "decision": decision,
+            "reason": selection_reason,
+        }
         results.append(res)
 
     return results
 
 
 def validate_rule(sigma_rule):
+    try:
+        _validate_rule(sigma_rule)
+    except RuleValidationError:
+        raise
+    except (ValueError, TypeError, KeyError) as exc:
+        raise RuleValidationError(str(exc)) from exc
+
+
+def _validate_rule(sigma_rule):
+    if not isinstance(sigma_rule, dict):
+        raise ValueError("Rule must be an object")
+    for key in ("correlation", "action"):
+        if key in sigma_rule:
+            unsupported(f"Unsupported top-level construct: {key}", key)
+
     logsource = sigma_rule.get("logsource")
     detection = sigma_rule.get("detection")
 
@@ -318,7 +399,32 @@ def validate_rule(sigma_rule):
     if not isinstance(detection, dict) or not detection:
         raise ValueError("Document detection must be a non-empty dictionary")
 
+    if set(logsource) - {"product", "service", "category", "definition"}:
+        unsupported("Unsupported logsource keys", "logsource")
+    if any(
+        not isinstance(value, str) or not value.strip() for value in logsource.values()
+    ):
+        raise ValueError("Logsource values must be nonempty strings")
+    if "timeframe" in detection:
+        unsupported(
+            "Timeframe requires temporal evaluation, which this single-event contract does not implement",
+            "detection.timeframe",
+        )
+    if any(not isinstance(key, str) or not key.strip() for key in detection):
+        raise ValueError("Detection keys must be nonempty strings")
     condition = detection.get("condition")
+    if isinstance(condition, list):
+        unsupported(
+            "Condition lists are not supported; use an explicit Boolean expression",
+            "detection.condition",
+        )
+    if isinstance(condition, str) and (
+        "|" in condition or " of " in condition or "*" in condition or "?" in condition
+    ):
+        unsupported(
+            "Aggregation and quantified/wildcard selection references are not supported",
+            "detection.condition",
+        )
 
     if not isinstance(condition, str) or not condition.split():
         raise ValueError("Document detection condition must be a non-empty string")
@@ -326,11 +432,18 @@ def validate_rule(sigma_rule):
     tree = prepare_condition(detection, parse_condition, collect_references)
     references = collect_references(tree)
 
-    for block_name in sorted(references):
+    for block_name in sorted(set(detection) - {"condition"}):
         block = detection[block_name]
 
-        if not isinstance(block, dict) or not block:
-            raise ValueError(f"Detection block {block_name!r} must be a non-empty dictionary")
+        if not isinstance(block, dict):
+            unsupported(
+                f"Block {block_name!r}: keyword/list selections are not supported",
+                f"detection.{block_name}",
+            )
+        if not block:
+            raise ValueError(
+                f"Detection block {block_name!r} must be a non-empty dictionary"
+            )
 
         for rule_key, expected in block.items():
             if not isinstance(rule_key, str) or not rule_key.split():
@@ -350,7 +463,11 @@ def validate_rule(sigma_rule):
             try:
                 match_modifier, require_all = parse_modifiers(modifiers)
             except ValueError as e:
-                raise ValueError(f"Block {block_name!r}, field {rule_key!r}: {e}") from e
+                raise RuleValidationError(
+                    f"Block {block_name!r}, field {rule_key!r}: {e}",
+                    "unsupported_rule",
+                    f"detection.{block_name}.{rule_key}",
+                ) from e
 
             if match_modifier == "exists":
                 if type(expected) is not bool:
@@ -416,7 +533,11 @@ def parse_modifiers(modifiers):
     allowed = {None, "contains", "startswith", "endswith", "cidr", *NUMERIC}
     modifier = remaining[0] if remaining else None
 
-    if len(remaining) > 1 or modifier not in allowed or (cased and modifier in NUMERIC | {"cidr"}):
+    if (
+        len(remaining) > 1
+        or modifier not in allowed
+        or (cased and modifier in NUMERIC | {"cidr"})
+    ):
         raise ValueError(f"Unsupported modifiers: {modifiers!r}")
 
     return modifier, require_all

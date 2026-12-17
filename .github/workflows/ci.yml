@@ -41,6 +41,24 @@ jobs:
           if ($IsWindows) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }
           python -u -B scripts/check_setup_stage.py --source-only --output-dir ci-results/source
           exit $LASTEXITCODE
+      - name: Multi-host evidence controls
+        run: |
+          python -B main.py self-test multihost --output-dir ci-results/multihost --json
+          exit $LASTEXITCODE
+      - name: Single-event rule semantic acceptance
+        run: |
+          python -B main.py self-test rules --output-dir ci-results/rules --json
+          exit $LASTEXITCODE
+      - name: Actual alert contract controls
+        run: python -B main.py self-test alerts --output-dir ci-results/alerts --json
+      - name: Event scenario acceptance
+        run: |
+          python -B main.py self-test scenarios --output-dir ci-results/scenarios --json
+          exit $LASTEXITCODE
+      - name: Bounded operational capacity
+        run: |
+          python -B main.py self-test capacity --sizes 1000 --time-budget 300 --max-rss-mib 1024 --max-output-mib 512 --output-dir ci-results/capacity --json
+          exit $LASTEXITCODE
       - name: Saved evidence gate
         run: |
           python -B main.py ci --config examples/ci/pipeline.json --output-dir ci-results/detection

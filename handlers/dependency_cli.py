@@ -11,7 +11,7 @@ import subprocess
 from handlers import dependencies
 from handlers.runtime_paths import data_root, runtime_config
 from handlers.environment_check import check_environment, SUPPORTED_MODES
-from handlers.cli_result import STATUS_CODES as CODES
+from handlers.cli_result import STATUS_CODES as CODES, error_payload
 
 
 def confirm(message, yes=False):
@@ -43,7 +43,9 @@ def print_plan(plan, *, verbosity=None):
     print("Python and application libraries are included in the executable bundle.")
 
     for key, paths in plan["discovery"]["candidates"].items():
-        print(f"{key}: " + (", ".join(paths) if paths else "no existing candidate found"))
+        print(
+            f"{key}: " + (", ".join(paths) if paths else "no existing candidate found")
+        )
 
     for package in plan["packages"]:
         print(
@@ -57,7 +59,9 @@ def print_plan(plan, *, verbosity=None):
     print(plan["separate"])
 
 
-def ensure_ready(project, *, yes=False, offline=False, cache=None, atomic_dir=None, verbosity=0):
+def ensure_ready(
+    project, *, yes=False, offline=False, cache=None, atomic_dir=None, verbosity=0
+):
     current = dependencies.status(project)
 
     if current["status"] == "passed":
@@ -96,11 +100,23 @@ def dispatch(project, argv):
     if command == "dependencies":
         parser.add_argument(
             "action",
-            choices=("plan", "status", "prepare", "remove", "plan-test", "prepare-test"),
+            choices=(
+                "plan",
+                "status",
+                "prepare",
+                "remove",
+                "plan-test",
+                "prepare-test",
+            ),
             nargs="?",
             default="status",
         )
-        parser.add_argument("-y", "--yes", action="store_true", help="Approve preparation or removal requested by this command without prompting; plan/dry-run remain read-only")
+        parser.add_argument(
+            "-y",
+            "--yes",
+            action="store_true",
+            help="Approve preparation or removal requested by this command without prompting; plan/dry-run remain read-only",
+        )
         parser.add_argument("--offline", action="store_true")
         parser.add_argument("--cache", type=Path)
         parser.add_argument(
@@ -148,11 +164,16 @@ def dispatch(project, argv):
 
     args = parser.parse_args(argv[1:])
 
-    with redirect_stdout(sys.stderr if args.json else sys.stdout):
+    with redirect_stdout(
+        sys.stderr if args.json or not interactive(sys.stdout) else sys.stdout
+    ):
         try:
             if command == "dependencies":
                 if args.action in {"plan-test", "prepare-test"}:
-                    from handlers.atomic_resources import resource_plan, prepare_resources
+                    from handlers.atomic_resources import (
+                        resource_plan,
+                        prepare_resources,
+                    )
                     from handlers.atomic_lifecycle import parse_inputs
 
                     if args.technique is None:
@@ -198,7 +219,10 @@ def dispatch(project, argv):
                     print_plan(dependencies.plan(project, atomic_dir=args.atomic_dir))
 
                     if not confirm("Prepare all base dependencies now?", args.yes):
-                        report = {"status": "blocked", "reason": "Preparation not authorized"}
+                        report = {
+                            "status": "blocked",
+                            "reason": "Preparation not authorized",
+                        }
                     else:
                         report = dependencies.prepare(
                             project,
@@ -216,12 +240,17 @@ def dispatch(project, argv):
                         emit_result(preview, "Review plan", json_output=args.json)
                         report = (
                             dependencies.remove(approved=True)
-                            if confirm("Remove TOTENKAHN-owned unchanged dependencies?", args.yes)
+                            if confirm(
+                                "Remove TOTENKAHN-owned unchanged dependencies?",
+                                args.yes,
+                            )
                             else {"status": "blocked", "reason": "Removal cancelled"}
                         )
             elif command == "doctor":
                 deps = dependencies.status(project, runtime=args.mode == "auto")
-                env = check_environment(project, runtime_config(project), mode=args.mode)
+                env = check_environment(
+                    project, runtime_config(project), mode=args.mode
+                )
                 report = {
                     "status": (
                         env["status"]
@@ -242,7 +271,9 @@ def dispatch(project, argv):
 
                 if args.open:
                     if sys.platform != "win32" or not folder.is_dir():
-                        raise ValueError("The reports directory is not available to open")
+                        raise ValueError(
+                            "The reports directory is not available to open"
+                        )
 
                     os.startfile(str(folder))
         except (
@@ -253,7 +284,7 @@ def dispatch(project, argv):
             RuntimeError,
             subprocess.TimeoutExpired,
         ) as exc:
-            report = {"status": "error", "reason": str(exc), "error_type": type(exc).__name__}
+            report = error_payload(exc)
 
     emit_result(report, "Dependency", json_output=args.json)
 

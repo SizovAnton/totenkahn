@@ -99,13 +99,18 @@ def case_lock(root):
             "Case is busy or a previous operation was interrupted. Confirm no writer is running before removing .case.lock",
         ) from None
 
+    owner = str(os.getpid()) + ":" + uuid4().hex
     try:
         with os.fdopen(descriptor, "w") as stream:
-            stream.write(str(os.getpid()))
+            stream.write(owner)
 
         yield root
     finally:
-        lock.unlink(missing_ok=True)
+        try:
+            if lock.read_text() == owner:
+                lock.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
 
 
 def create_case(root, title, description=""):
@@ -174,14 +179,20 @@ def verify_case(root):
         finally:
             connection.close()
 
-        if count != attachment["count"] or saved["dataset_id"] != attachment["dataset_id"]:
+        if (
+            count != attachment["count"]
+            or saved["dataset_id"] != attachment["dataset_id"]
+        ):
             raise ValueError("Attachment identity or count changed")
 
         counts += count
 
         if saved["dataset_status"] not in {"passed", "passed_with_warnings"}:
             limitations.append(
-                {"attachment": attachment["id"], "dataset_status": saved["dataset_status"]},
+                {
+                    "attachment": attachment["id"],
+                    "dataset_status": saved["dataset_status"],
+                },
             )
 
     registered = {a["directory"] for a in value["attachments"]}
@@ -233,7 +244,11 @@ def add_dataset(root, dataset, selection=None, label=None):
         if value["state"] != "open":
             raise ValueError("Case is closed; reopen it before editing")
 
-        if root == dataset or root.is_relative_to(dataset) or dataset.is_relative_to(root):
+        if (
+            root == dataset
+            or root.is_relative_to(dataset)
+            or dataset.is_relative_to(root)
+        ):
             raise ValueError("Case and incoming dataset must be separate directories")
 
         chosen_label = label or dataset.name
@@ -343,7 +358,9 @@ def add_dataset(root, dataset, selection=None, label=None):
             if destination is not None and destination.exists() and (not committed):
                 persisted = load_case(root)
 
-                if not any((a["directory"] == directory for a in persisted["attachments"])):
+                if not any(
+                    (a["directory"] == directory for a in persisted["attachments"])
+                ):
                     shutil.rmtree(destination)
 
 
@@ -364,7 +381,9 @@ def add_note(root, text, author, attachment=None, row=None, tags=None):
 
         if attachment is not None:
             matches = [
-                a for a in value["attachments"] if a["id"] == attachment or a["label"] == attachment
+                a
+                for a in value["attachments"]
+                if a["id"] == attachment or a["label"] == attachment
             ]
 
             if len(matches) != 1:
@@ -427,7 +446,9 @@ def export_case(root, archive):
 
         for attachment in value["attachments"]:
             dataset, selection = attachment_paths(root, attachment)
-            manifest = DECODER.decode((dataset / "manifest.json").read_text(encoding="utf-8"))
+            manifest = DECODER.decode(
+                (dataset / "manifest.json").read_text(encoding="utf-8")
+            )
             paths.extend(
                 [
                     dataset / "manifest.json",

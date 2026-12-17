@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from release_acceptance import (
     report_fingerprints,
     verify_preserved,
     validate_regression,
+    validate_ordinary,
+    run_application_reports,
 )
 from build_windows_acceptance import snapshot, package_release
 from handlers.release_manifest import verify_release
@@ -22,6 +25,34 @@ class AcceptanceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="totenkahn-build-test-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_actual_replay_reports_preserve_unknown_decision(self):
+        root = Path(__file__).resolve().parents[1]
+        work = self.root / "replay"
+        work.mkdir()
+        data = self.root / "data"
+        with patch.dict(os.environ, {"TOTENKAHN_HOME": str(data)}):
+            result = run_application_reports(
+                root,
+                work,
+                90,
+                app_command=[sys.executable, "-B", str(root / "main.py")],
+                reports_directory=data / "reports",
+            )
+        self.assertEqual(result["status"], "passed")
+        report = json.loads(
+            (work / "application-reports/ordinary.json").read_text(encoding="utf-8")
+        )
+        html = (work / "application-reports/ordinary.html").read_text(encoding="utf-8")
+        self.assertEqual(report["Decision Summary"]["insufficient_data"], 1)
+        report["Events Summary"] = {
+            "Total Events": 3,
+            "Match": 1,
+            "Unmatch": 2,
+            "Skipped": 0,
+        }
+        with self.assertRaisesRegex(ValueError, "Unexpected ordinary rule decisions"):
+            validate_ordinary(report, html)
 
     def test_old_html_is_rejected(self):
         p = self.root / "old.html"
@@ -58,9 +89,13 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_wrong_regression_outcome_is_rejected(self):
         with self.assertRaises(ValueError):
-            validate_regression({"cases": []}, "Baseline rule evaluation Candidate rule evaluation")
+            validate_regression(
+                {"cases": []}, "Baseline rule evaluation Candidate rule evaluation"
+            )
 
-    def portable_fixture(self, *, preparation="needs_verification", replay_failure=False):
+    def portable_fixture(
+        self, *, preparation="needs_verification", replay_failure=False
+    ):
         import check_setup_stage as stage
 
         release = self.root / "release"

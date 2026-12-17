@@ -51,7 +51,16 @@ def parse_or(tokens, position):
 
 
 def parse_condition(conditions):
+    if len(conditions) > 4096:
+        raise ValueError("Condition exceeds 4096 characters")
+    depth = 0
+    for char in conditions:
+        depth += 1 if char == "(" else -1 if char == ")" else 0
+        if depth > 32:
+            raise ValueError("Condition exceeds 32 nested parentheses")
     tokens = conditions.replace("(", " ( ").replace(")", " ) ").split()
+    if len(tokens) > 256:
+        raise ValueError("Condition exceeds 256 tokens")
     node, position = parse_or(tokens, 0)
 
     if position != len(tokens):
@@ -62,18 +71,28 @@ def parse_condition(conditions):
 
 def explain_condition(node, block_results):
     if node["type"] == "reference":
-        return {"Type": "reference", "Name": node["name"], "Result": block_results[node["name"]]}
+        return {
+            "Type": "reference",
+            "Name": node["name"],
+            "Result": block_results[node["name"]],
+        }
 
     if node["type"] == "not":
         operand = explain_condition(node["operand"], block_results)
 
-        return {"Type": "not", "Operand": operand, "Result": not operand["Result"]}
+        return {
+            "Type": "not",
+            "Operand": operand,
+            "Result": None if operand["Result"] is None else not operand["Result"],
+        }
 
     if node["type"] in ("and", "or"):
         left = explain_condition(node["left"], block_results)
         right = explain_condition(node["right"], block_results)
 
-        if node["type"] == "and":
+        if left["Result"] is None or right["Result"] is None:
+            result = None
+        elif node["type"] == "and":
             result = left["Result"] and right["Result"]
         else:
             result = left["Result"] or right["Result"]

@@ -4,17 +4,25 @@ from handlers.events import parse_event_time
 from handlers.file_handlers import validate_test_case
 
 
-def evaluate_manual_expectation(test_context, summary, *, rule_sha256, collection_status):
+def evaluate_manual_expectation(
+    test_context, summary, *, rule_sha256, collection_status
+):
     if test_context is None:
         return {"status": "not_set", "reason": "Manual test expectation not set"}
 
     if not isinstance(test_context, dict):
-        return {"status": "insufficient_data", "reason": "Manual test context has wrong format"}
+        return {
+            "status": "insufficient_data",
+            "reason": "Manual test context has wrong format",
+        }
 
     version = test_context.get("schema_version")
 
     if type(version) is not int or version != 1:
-        return {"status": "insufficient_data", "reason": "Unsupported version of manual test"}
+        return {
+            "status": "insufficient_data",
+            "reason": "Unsupported version of manual test",
+        }
 
     expectation = test_context.get("expectation")
 
@@ -33,10 +41,16 @@ def evaluate_manual_expectation(test_context, summary, *, rule_sha256, collectio
     expected = expectation["expected_rule_match"]
 
     if expected is None:
-        return {"status": "not_set", "reason": "No rule match expectation is specified."}
+        return {
+            "status": "not_set",
+            "reason": "No rule match expectation is specified.",
+        }
 
     if type(expected) is not bool:
-        return {"status": "insufficient_data", "reason": "Match expectation must be true or false."}
+        return {
+            "status": "insufficient_data",
+            "reason": "Match expectation must be true or false.",
+        }
 
     if expectation.get("scope") != "all_session_events":
         return {"status": "insufficient_data", "reason": "Unsupported evaluation area"}
@@ -143,6 +157,10 @@ def build_evidence_key(result):
         "Selection Reason": result["Selection Reason"],
     }
 
+    for key in ("Rule Contract", "Decision"):
+        if key in result:
+            evidence[key] = result[key]
+
     return json.dumps(evidence, sort_keys=True, ensure_ascii=False)
 
 
@@ -167,7 +185,10 @@ def build_check_pattern_key(evidence):
         "Selection": evidence["Selection"],
         "Block Results": evidence["Block Results"],
         "Checks": results,
-        "Logsource": {"Status": evidence["Logsource"]["Status"], "Checks": source_checks},
+        "Logsource": {
+            "Status": evidence["Logsource"]["Status"],
+            "Checks": source_checks,
+        },
     }
 
     return json.dumps(pattern, sort_keys=True, ensure_ascii=False)
@@ -232,14 +253,18 @@ def build_report_conclusion(report):
     if total == 0:
         conclusion = "No events were provided for rule evaluation"
     elif evaluated == 0:
-        conclusion = f"All {skipped} events were skipped; the rule condition was not evaluated."
+        conclusion = f"All {skipped} events have no confirmed rule decision (insufficient data or inapplicable source)."
     elif matched > 0:
-        conclusion = f"The rule condition matched {matched} of {evaluated} evaluated events."
+        conclusion = (
+            f"The rule condition matched {matched} of {evaluated} evaluated events."
+        )
     else:
-        conclusion = f"The rule condition did not match any of the {evaluated} evaluated events."
+        conclusion = (
+            f"The rule condition did not match any of the {evaluated} evaluated events."
+        )
 
     if evaluated > 0 and skipped > 0:
-        conclusion += f" Additionally, {skipped} of {total} input events were skipped; the rule condition was not evaluated for those events."
+        conclusion += f" Additionally, {skipped} of {total} input events have no confirmed rule decision (insufficient data or inapplicable source)."
 
     return conclusion
 
@@ -275,16 +300,26 @@ def build_rule_report(rule, event_results, linked_runs):
 
     run_summaries = summaries_atomic_run(linked_runs, report_events)
     check_summary = summarize_check_patterns(grouped_events)
-    matched_groups = [group for group in grouped_events if group["Evidence"]["Selection"] is True]
+    matched_groups = [
+        group for group in grouped_events if group["Evidence"]["Selection"] is True
+    ]
     unmatched_groups = [
         group for group in grouped_events if group["Evidence"]["Selection"] is False
     ]
-    skipped_groups = [group for group in grouped_events if group["Evidence"]["Selection"] is None]
+    skipped_groups = [
+        group for group in grouped_events if group["Evidence"]["Selection"] is None
+    ]
     matched_events = [result for result in report_events if result["Selection"] is True]
-    unmatched_events = [result for result in report_events if result["Selection"] is False]
+    unmatched_events = [
+        result for result in report_events if result["Selection"] is False
+    ]
     skipped_events = [result for result in report_events if result["Selection"] is None]
     report = {
         "Report ID": report_id,
+        "Decision Summary": {
+            label: sum(result.get("Decision") == label for result in report_events)
+            for label in ("match", "no_match", "insufficient_data", "not_applicable")
+        },
         "Events Summary": {
             "Total Events": len(event_results),
             "Match": len(matched_events),
@@ -329,7 +364,12 @@ def summaries_atomic_run(linked_runs, report_events):
             "Root Candidate IDs": run.get("root_candidate_ids"),
             "Root Correlation Evidence": run.get("root_evidence"),
             "Process Correlation Evidence": run.get("process_evidence"),
-            "Events Summary": {"Total Events": 0, "Match": 0, "Unmatch": 0, "Skipped": 0},
+            "Events Summary": {
+                "Total Events": 0,
+                "Match": 0,
+                "Unmatch": 0,
+                "Skipped": 0,
+            },
             "Event References": [],
             "Correlation Issues": run["correlation_issues"],
         }
@@ -454,7 +494,9 @@ def partition_test_results(selected_events, event_results):
             other_results.append(result)
 
     missing_result_ids = [
-        event["record_id"] for event in selected_events if event["record_id"] not in seen_result_ids
+        event["record_id"]
+        for event in selected_events
+        if event["record_id"] not in seen_result_ids
     ]
 
     return {
@@ -514,13 +556,17 @@ def evaluate_telemetry(test_case, selected_events):
                             "expected": expected,
                             "actual": actual,
                             "expected_type": type(expected).__name__,
-                            "actual_type": type(actual).__name__ if present else "missing",
+                            "actual_type": (
+                                type(actual).__name__ if present else "missing"
+                            ),
                             "reason": reason,
                         },
                     )
 
             if failed_checks:
-                rejected_events.append({"record_id": event["record_id"], "checks": failed_checks})
+                rejected_events.append(
+                    {"record_id": event["record_id"], "checks": failed_checks}
+                )
             else:
                 candidates.append(event)
 
@@ -542,7 +588,11 @@ def evaluate_telemetry(test_case, selected_events):
 
                 if reason:
                     issues.append(
-                        {"record_id": event["record_id"], "path": list(path), "reason": reason}
+                        {
+                            "record_id": event["record_id"],
+                            "path": list(path),
+                            "reason": reason,
+                        }
                     )
 
         enough_events = len(candidates) >= requirement["min_count"]
@@ -553,7 +603,9 @@ def evaluate_telemetry(test_case, selected_events):
             reasons.append("Fewer matching selected events than required.")
 
         if issues:
-            reasons.append("Required fields are missing, null or empty in matching events.")
+            reasons.append(
+                "Required fields are missing, null or empty in matching events."
+            )
 
         checks.append(
             {
@@ -565,12 +617,16 @@ def evaluate_telemetry(test_case, selected_events):
                 "field_issues": issues,
                 "rejected_events": rejected_events,
                 "reason": (
-                    " ".join(reasons) if reasons else "The declared requirement is satisfied."
+                    " ".join(reasons)
+                    if reasons
+                    else "The declared requirement is satisfied."
                 ),
             },
         )
 
-    sufficient = bool(selected_events) and all((c["status"] == "sufficient" for c in checks))
+    sufficient = bool(selected_events) and all(
+        (c["status"] == "sufficient" for c in checks)
+    )
 
     return {
         "status": "sufficient" if sufficient else "insufficient_data",
@@ -603,8 +659,14 @@ def evaluate_test_case(test_case, session_metadata, events, event_results):
         "expected_rule_match": expected,
         "observed_rule_match": None,
         "selected_event_count": len(selected_events),
-        "selected_results": {"Match": matched, "Unmatch": unmatched, "Skipped": skipped},
-        "outside_match_count": sum((result["Selection"] is True for result in other_results)),
+        "selected_results": {
+            "Match": matched,
+            "Unmatch": unmatched,
+            "Skipped": skipped,
+        },
+        "outside_match_count": sum(
+            (result["Selection"] is True for result in other_results)
+        ),
         "missing_result_ids": partitions["missing_result_ids"],
         "telemetry_status": telemetry["status"],
         "telemetry": telemetry,
@@ -612,7 +674,9 @@ def evaluate_test_case(test_case, session_metadata, events, event_results):
         "reason": "",
     }
     collection = session_metadata.get("collection")
-    collection_status = collection.get("status") if isinstance(collection, dict) else None
+    collection_status = (
+        collection.get("status") if isinstance(collection, dict) else None
+    )
 
     if collection_status != "completed":
         evaluation["reason"] = "Collection completion is not confirmed."

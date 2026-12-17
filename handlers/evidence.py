@@ -15,8 +15,17 @@ from html import escape
 from uuid import uuid4
 from handlers.component_inventory import utc_now
 from handlers.dump_readers import DECODER, json_records, xml_records
-from handlers.evidence_normalization import mapped, windows_fields, decode_raw, field_state
-from handlers.tabular_input import options as input_options, tabular_records, unpack_gzip
+from handlers.evidence_normalization import (
+    mapped,
+    windows_fields,
+    decode_raw,
+    field_state,
+)
+from handlers.tabular_input import (
+    options as input_options,
+    tabular_records,
+    unpack_gzip,
+)
 
 FIELDS = (
     "timestamp",
@@ -91,7 +100,38 @@ for profile_id, raw_format in [
     ("splunk-raw-windows-v1", "windows_xml"),
     ("splunk-raw-json-v1", "generic_json"),
 ]:
-    PROFILES[profile_id] = {**PROFILES["splunk-v1"], "id": profile_id, "raw_format": raw_format}
+    PROFILES[profile_id] = {
+        **PROFILES["splunk-v1"],
+        "id": profile_id,
+        "raw_format": raw_format,
+    }
+
+IDENTITY_FIELDS = (
+    "host_id",
+    "host_domain",
+    "user_id",
+    "user_domain",
+    "process_entity_id",
+)
+FIELDS = (*FIELDS, *IDENTITY_FIELDS)
+PROFILES["generic-v2"] = {
+    "schema_version": 1,
+    "id": "generic-v2",
+    "time_format": "iso8601",
+    "mappings": {key: [key] for key in FIELDS},
+}
+PROFILES["elastic-discover-v2"] = {
+    **PROFILES["elastic-discover-v1"],
+    "id": "elastic-discover-v2",
+    "mappings": {
+        **PROFILES["elastic-discover-v1"]["mappings"],
+        "host_id": ["fields", "host.id"],
+        "host_domain": ["fields", "host.domain"],
+        "user_id": ["fields", "user.id"],
+        "user_domain": ["fields", "user.domain"],
+        "process_entity_id": ["fields", "process.entity_id"],
+    },
+}
 
 SCHEMA = """
 PRAGMA user_version=1;
@@ -142,7 +182,9 @@ def profile_for(value):
     if (not isinstance(profile, dict)) or (
         set(profile) != {"schema_version", "id", "time_format", "mappings"}
     ):
-        raise ValueError("Profile requires schema_version, id, time_format and mappings")
+        raise ValueError(
+            "Profile requires schema_version, id, time_format and mappings"
+        )
 
     if type(profile["schema_version"]) is not int or profile["schema_version"] != 1:
         raise ValueError("Unsupported profile schema")
@@ -179,7 +221,8 @@ def parse_time(value, time_format="iso8601"):
 
     try:
         if (time_format == "unix_seconds") or (
-            time_format == "splunk" and str(value).replace(".", "", 1).lstrip("-").isdigit()
+            time_format == "splunk"
+            and str(value).replace(".", "", 1).lstrip("-").isdigit()
         ):
             if isinstance(value, bool):
                 raise ValueError("Boolean time")
@@ -191,7 +234,10 @@ def parse_time(value, time_format="iso8601"):
         if moment.tzinfo is None:
             return (None, "unknown_timezone")
 
-        return (moment.astimezone(timezone.utc).isoformat(timespec="microseconds"), None)
+        return (
+            moment.astimezone(timezone.utc).isoformat(timespec="microseconds"),
+            None,
+        )
     except (ValueError, TypeError, OverflowError, OSError):
         return (None, "invalid_timestamp")
 
@@ -203,7 +249,10 @@ def normalize(record, profile):
     prefix = []
 
     if profile["id"].startswith("splunk") and "result" in record:
-        if record.get("preview") is True or str(record.get("preview", "")).lower() == "true":
+        if (
+            record.get("preview") is True
+            or str(record.get("preview", "")).lower() == "true"
+        ):
             raise ValueError("Splunk preview row is not final evidence")
 
         record = record["result"]
@@ -212,10 +261,12 @@ def normalize(record, profile):
         if not isinstance(record, dict):
             raise ValueError("Splunk result must be an object")
 
-    discover = profile["id"] == "elastic-discover-v1"
+    discover = profile["id"] in {"elastic-discover-v1", "elastic-discover-v2"}
 
     if discover and not isinstance(record.get("fields"), dict):
-        raise ValueError("Elastic Discover input requires a document with a fields object")
+        raise ValueError(
+            "Elastic Discover input requires a document with a fields object"
+        )
 
     result, mapping, warnings = ({}, {}, [])
 
@@ -257,8 +308,14 @@ def normalize(record, profile):
         result["source_metadata"]["discover_fields"] = {
             key: record["fields"][key]
             for key in (
-                "event.dataset", "event.category", "event.type", "event.action",
-                "agent.type", "agent.version", "host.os.type", "process.entity_id",
+                "event.dataset",
+                "event.category",
+                "event.type",
+                "event.action",
+                "agent.type",
+                "agent.version",
+                "host.os.type",
+                "process.entity_id",
             )
             if key in record["fields"]
         }
@@ -268,7 +325,9 @@ def normalize(record, profile):
 
     if profile["id"].startswith("splunk"):
         result["source_metadata"] = {
-            key: record[key] for key in ("sourcetype", "source", "index") if key in record
+            key: record[key]
+            for key in ("sourcetype", "source", "index")
+            if key in record
         }
 
     if profile.get("raw_format"):
@@ -301,8 +360,12 @@ def normalize(record, profile):
 
                 if field == "timestamp":
                     left_time, left_issue = parse_time(left, "splunk")
-                    right_time, right_issue = parse_time(right, decoded_profile["time_format"])
-                    equal = not left_issue and not right_issue and left_time == right_time
+                    right_time, right_issue = parse_time(
+                        right, decoded_profile["time_format"]
+                    )
+                    equal = (
+                        not left_issue and not right_issue and left_time == right_time
+                    )
                 elif (
                     field in {"process_id", "parent_process_id"}
                     and isinstance(left, (str, int))
@@ -310,7 +373,8 @@ def normalize(record, profile):
                 ):
                     try:
                         equal = (
-                            int(left, 16 if left.lower().startswith("0x") else 10) == right
+                            int(left, 16 if left.lower().startswith("0x") else 10)
+                            == right
                             if isinstance(left, str)
                             else left == right
                         )
@@ -357,7 +421,9 @@ def normalize(record, profile):
 
         warnings.extend(item for item in inner_warnings if item.startswith("invalid_"))
 
-    result["time_utc"], issue = parse_time(result.get("timestamp"), profile["time_format"])
+    result["time_utc"], issue = parse_time(
+        result.get("timestamp"), profile["time_format"]
+    )
 
     if issue:
         warnings.append(issue)
@@ -412,7 +478,9 @@ def evtx_export(project, original, derived, timeout):
             "EVTX decoding requires Windows; original retained for later import on Windows",
         )
 
-    with derived.open("xb") as stream, derived.with_suffix(".stderr.txt").open("xb") as errors:
+    with derived.open("xb") as stream, derived.with_suffix(".stderr.txt").open(
+        "xb"
+    ) as errors:
         result = subprocess.run(
             [
                 "powershell.exe",
@@ -443,7 +511,11 @@ def database(path):
 
 
 def scalar(value):
-    return str(value) if value is not None and (not isinstance(value, (dict, list))) else None
+    return (
+        str(value)
+        if value is not None and (not isinstance(value, (dict, list)))
+        else None
+    )
 
 
 def input_files(source):
@@ -471,7 +543,12 @@ def save_import_manifest(output, report):
 
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=output, prefix=".manifest-", suffix=".tmp", delete=False
+            mode="w",
+            encoding="utf-8",
+            dir=output,
+            prefix=".manifest-",
+            suffix=".tmp",
+            delete=False,
         ) as stream:
             temporary = Path(stream.name)
             json.dump(report, stream, indent=2, ensure_ascii=False)
@@ -483,7 +560,9 @@ def save_import_manifest(output, report):
                 os.replace(temporary, target)
                 return
             except OSError as exc:
-                if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == len(delays):
+                if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == len(
+                    delays
+                ):
                     raise
                 time.sleep(delays[attempt])
     finally:
@@ -492,6 +571,9 @@ def save_import_manifest(output, report):
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+from handlers.resource_budget import ResourceLimitError, positive_integer
 
 
 def import_dump(
@@ -504,6 +586,8 @@ def import_dump(
     progress=None,
     reader_options=None,
     recovery=None,
+    max_records=None,
+    max_source_mib=None,
 ):
     source, output = (Path(source).absolute(), Path(output).absolute())
 
@@ -518,6 +602,9 @@ def import_dump(
     if source.is_dir() and (output == source or source in output.parents):
         raise ValueError("Output resolves inside the input directory")
 
+    positive_integer(max_records, "max_records")
+    positive_integer(max_source_mib, "max_source_mib")
+    source_bytes = 0
     reader_options = input_options(**(reader_options or {}))
     selected_profile = profile_for(profile) if profile else None
     output.mkdir(parents=True, exist_ok=False)
@@ -554,13 +641,28 @@ def import_dump(
         candidates = input_files(source) if source.is_dir() else iter([source])
 
         for item in candidates:
+            if item.is_file() and not item.is_symlink():
+                source_bytes += item.stat().st_size
+                if (
+                    max_source_mib is not None
+                    and source_bytes > max_source_mib * 1024**2
+                ):
+                    raise ResourceLimitError(
+                        "source_bytes", max_source_mib * 1024**2, source_bytes
+                    )
             if item.is_dir() and (not item.is_symlink()):
                 continue
 
-            relative = item.relative_to(source).as_posix() if source.is_dir() else item.name
+            relative = (
+                item.relative_to(source).as_posix() if source.is_dir() else item.name
+            )
             file_id = digest(relative)
             compressed = item.suffix.lower() == ".gz"
-            kind = (Path(item.stem).suffix if compressed else item.suffix).lower().lstrip(".")
+            kind = (
+                (Path(item.stem).suffix if compressed else item.suffix)
+                .lower()
+                .lstrip(".")
+            )
             destination = output / "originals" / file_id
             entry = {
                 "file_id": file_id,
@@ -584,13 +686,29 @@ def import_dump(
             ordinal = 0
 
             try:
-                entry["sha256"], entry["size"] = snapshot_file(item, destination, progress)
-                chosen = PROFILES["windows-xml-v1"] if kind in {"xml", "evtx"} else selected_profile
+                entry["sha256"], entry["size"] = snapshot_file(
+                    item, destination, progress
+                )
+                chosen = (
+                    PROFILES["windows-xml-v1"]
+                    if kind in {"xml", "evtx"}
+                    else selected_profile
+                )
 
-                if kind not in {"xml", "evtx", "json", "jsonl", "ndjson", "csv", "tsv"} or (
+                if kind not in {
+                    "xml",
+                    "evtx",
+                    "json",
+                    "jsonl",
+                    "ndjson",
+                    "csv",
+                    "tsv",
+                } or (
                     compressed and kind not in {"json", "jsonl", "ndjson", "csv", "tsv"}
                 ):
-                    raise ValueError("Unsupported extension; original copied but not indexed")
+                    raise ValueError(
+                        "Unsupported extension; original copied but not indexed"
+                    )
 
                 if chosen is None:
                     raise ValueError(
@@ -636,7 +754,9 @@ def import_dump(
                     records = xml_records(destination)
                 elif kind == "evtx":
                     derived = output / "derived" / (file_id + ".jsonl")
-                    exit_code = evtx_export(Path(project), destination, derived, timeout)
+                    exit_code = evtx_export(
+                        Path(project), destination, derived, timeout
+                    )
                     records = json_records(derived, lines=True)
                 elif kind in {"csv", "tsv"}:
                     records = tabular_records(input_path, kind, reader_options)
@@ -648,6 +768,13 @@ def import_dump(
                     )
 
                 for ordinal, row in enumerate(records, 1):
+                    if (
+                        max_records is not None
+                        and report["counts"]["read"] >= max_records
+                    ):
+                        raise ResourceLimitError(
+                            "records", max_records, report["counts"]["read"] + 1
+                        )
                     entry["read"] += 1
                     report["counts"]["read"] += 1
 
@@ -670,10 +797,17 @@ def import_dump(
                                 path = trace.get("path", [])
 
                                 if path and path[0] in row["original_cells"]:
-                                    trace["original_cell"] = row["original_cells"][path[0]]
+                                    trace["original_cell"] = row["original_cells"][
+                                        path[0]
+                                    ]
 
-                                    if trace["original_cell"] == reader_options["null_value"]:
-                                        trace["input_conversion"] = "explicit_tabular_null_token"
+                                    if (
+                                        trace["original_cell"]
+                                        == reader_options["null_value"]
+                                    ):
+                                        trace["input_conversion"] = (
+                                            "explicit_tabular_null_token"
+                                        )
 
                         if compressed:
                             row["locator"] = {
@@ -731,6 +865,13 @@ def import_dump(
                     raise ValueError("Stored original changed during import")
 
                 entry["status"] = "partial" if entry["rejected"] else "passed"
+            except ResourceLimitError:
+                entry.update(status="incomplete", error="Import resource limit reached")
+                connection.execute(
+                    "UPDATE sources SET status=?,error=? WHERE file_id=?",
+                    (entry["status"], entry["error"], file_id),
+                )
+                raise
             except (
                 OSError,
                 ValueError,
@@ -763,6 +904,17 @@ def import_dump(
         accepted = report["counts"]["accepted"]
         bad = any((f["status"] != "passed" for f in report["files"]))
         report["status"] = "error" if not accepted else "partial" if bad else "passed"
+    except ResourceLimitError as exc:
+        report.update(
+            status="needs_verification",
+            reason=str(exc),
+            resource_limit={
+                "resource": exc.resource,
+                "limit": exc.limit,
+                "observed": exc.observed,
+            },
+            coverage="incomplete",
+        )
     except KeyboardInterrupt:
         report["status"] = "interrupted"
         report["reason"] = (
@@ -775,7 +927,10 @@ def import_dump(
             connection.commit()
             report["quality"] = quality(connection)
 
-            if report["status"] == "passed" and report["quality"]["events_with_warnings"]:
+            if (
+                report["status"] == "passed"
+                and report["quality"]["events_with_warnings"]
+            ):
                 report["status"] = "passed_with_warnings"
 
             connection.close()
@@ -787,7 +942,10 @@ def import_dump(
                 report["status"] = "passed_with_warnings"
 
             report["errors"] = [
-                {key: item.get(key) for key in ("name", "error", "error_type", "errno", "winerror")}
+                {
+                    key: item.get(key)
+                    for key in ("name", "error", "error_type", "errno", "winerror")
+                }
                 for item in report["files"]
                 if item.get("error")
             ]
@@ -830,12 +988,20 @@ def write_import_report(output, report):
     )
     html = '<!doctype html><html lang="en"><meta charset="utf-8"><title>totenkahn evidence import</title>'
     html += "<h1>Evidence import: " + escape(report["status"]) + "</h1>"
-    html += "<p>Import quality only. No detection, threat or coverage certification.</p>"
+    html += (
+        "<p>Import quality only. No detection, threat or coverage certification.</p>"
+    )
     if report.get("reason"):
         html += "<p>Reason: " + escape(report["reason"]) + "</p>"
-    html += "<pre>" + escape(json.dumps(report["quality"], indent=2, ensure_ascii=False)) + "</pre>"
     html += (
-        "<p>Recovery: " + escape(json.dumps(report["recovery"], ensure_ascii=False)) + "</p>"
+        "<pre>"
+        + escape(json.dumps(report["quality"], indent=2, ensure_ascii=False))
+        + "</pre>"
+    )
+    html += (
+        "<p>Recovery: "
+        + escape(json.dumps(report["recovery"], ensure_ascii=False))
+        + "</p>"
         if report.get("recovery")
         else ""
     )
@@ -850,27 +1016,33 @@ def write_import_report(output, report):
 
 def quality(connection):
     count = connection.execute("SELECT count(*) FROM events").fetchone()[0]
-    times = connection.execute("SELECT min(time_utc),max(time_utc) FROM events").fetchone()
+    times = connection.execute(
+        "SELECT min(time_utc),max(time_utc) FROM events"
+    ).fetchone()
     duplicate = connection.execute(
         "SELECT coalesce(sum(n-1),0) FROM (SELECT count(*) n FROM events GROUP BY fingerprint HAVING count(*)>1)",
     ).fetchone()[0]
-    warnings = connection.execute("SELECT count(*) FROM events WHERE warnings != '[]'").fetchone()[
-        0
-    ]
+    warnings = connection.execute(
+        "SELECT count(*) FROM events WHERE warnings != '[]'"
+    ).fetchone()[0]
     categories = Counter()
     field_quality = {}
 
     for (encoded,) in connection.execute("SELECT mapping FROM events"):
         for field, trace in json.loads(encoded).items():
             states = field_quality.setdefault(field, Counter())
-            states[trace.get("state", "value" if trace.get("present") else "missing")] += 1
+            states[
+                trace.get("state", "value" if trace.get("present") else "missing")
+            ] += 1
 
     for row in connection.execute("SELECT warnings FROM events WHERE warnings != '[]'"):
         categories.update(json.loads(row[0]))
 
     return {
         "warning_counts": dict(categories),
-        "field_states": {field: dict(states) for field, states in field_quality.items()},
+        "field_states": {
+            field: dict(states) for field, states in field_quality.items()
+        },
         "events": count,
         "events_with_warnings": warnings,
         "possible_duplicate_occurrences": duplicate,
@@ -961,7 +1133,9 @@ def inspect_dataset(
                 timestamp, issue = parse_time(value)
 
                 if issue:
-                    raise ValueError("Time filters require valid ISO-8601 timestamps with timezone")
+                    raise ValueError(
+                        "Time filters require valid ISO-8601 timestamps with timezone"
+                    )
 
                 filters.append("time_utc " + operator + " ?")
                 parameters.append(timestamp)
@@ -998,7 +1172,9 @@ def inspect_dataset(
 
             if row_id is not None:
                 item["raw"] = row[8]
-                item["source"] = next((f for f in manifest["files"] if f["file_id"] == row[2]))
+                item["source"] = next(
+                    (f for f in manifest["files"] if f["file_id"] == row[2])
+                )
             else:
                 normalized.pop("fields", None)
                 truncated = []
@@ -1035,7 +1211,9 @@ def verify_dataset(dataset):
 
     for entry in manifest["files"]:
         if "sha256" not in entry:
-            issues.append({"file": entry["name"], "reason": "No confirmed snapshot hash"})
+            issues.append(
+                {"file": entry["name"], "reason": "No confirmed snapshot hash"}
+            )
             continue
 
         path = dataset / entry["stored"]
@@ -1045,7 +1223,9 @@ def verify_dataset(dataset):
             continue
 
         if not path.is_file() or file_hash(path) != entry["sha256"]:
-            issues.append({"file": entry["name"], "reason": "Original missing or changed"})
+            issues.append(
+                {"file": entry["name"], "reason": "Original missing or changed"}
+            )
 
         if "expanded" in entry:
             expanded = dataset / entry["expanded"]["stored"]
@@ -1057,7 +1237,10 @@ def verify_dataset(dataset):
                 or file_hash(expanded) != entry["expanded"]["sha256"]
             ):
                 issues.append(
-                    {"file": entry["name"], "reason": "Expanded gzip evidence missing or changed"}
+                    {
+                        "file": entry["name"],
+                        "reason": "Expanded gzip evidence missing or changed",
+                    }
                 )
 
     index = dataset / "index.sqlite"
@@ -1121,7 +1304,9 @@ def preview_source(source, *, profile=None, limit=5, reader_options=None):
     reader_options = input_options(**(reader_options or {}))
     kind = source.suffix.lower().lstrip(".")
     chosen = (
-        PROFILES["windows-xml-v1"] if kind == "xml" else profile_for(profile) if profile else None
+        PROFILES["windows-xml-v1"]
+        if kind == "xml"
+        else profile_for(profile) if profile else None
     )
 
     if kind not in {"xml", "json", "jsonl", "ndjson", "csv", "tsv"}:
@@ -1139,7 +1324,9 @@ def preview_source(source, *, profile=None, limit=5, reader_options=None):
             tabular_records(source, kind, reader_options)
             if kind in {"csv", "tsv"}
             else json_records(
-                source, lines=kind in {"jsonl", "ndjson"}, splunk=chosen["id"].startswith("splunk")
+                source,
+                lines=kind in {"jsonl", "ndjson"},
+                splunk=chosen["id"].startswith("splunk"),
             )
         )
     )
@@ -1161,7 +1348,9 @@ def preview_source(source, *, profile=None, limit=5, reader_options=None):
                             trace["original_cell"] = row["original_cells"][path[0]]
 
                             if trace["original_cell"] == reader_options["null_value"]:
-                                trace["input_conversion"] = "explicit_tabular_null_token"
+                                trace["input_conversion"] = (
+                                    "explicit_tabular_null_token"
+                                )
 
                 samples.append(
                     {
@@ -1174,7 +1363,11 @@ def preview_source(source, *, profile=None, limit=5, reader_options=None):
                 )
             except (ValueError, TypeError, KeyError) as exc:
                 samples.append(
-                    {"status": "error", "locator": row.get("locator"), "reason": str(exc)}
+                    {
+                        "status": "error",
+                        "locator": row.get("locator"),
+                        "reason": str(exc),
+                    }
                 )
 
             if len(samples) >= limit:

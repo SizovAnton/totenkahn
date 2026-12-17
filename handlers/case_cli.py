@@ -51,13 +51,33 @@ def dispatch(arguments):
     create.add_argument("--json", action="store_true")
     commands.add_parser("list").add_argument("--json", action="store_true")
 
-    for action in ("show", "verify", "add", "note", "timeline", "export", "status"):
+    for action in (
+        "show",
+        "verify",
+        "add",
+        "note",
+        "timeline",
+        "export",
+        "status",
+        "assess",
+    ):
         sub = commands.add_parser(action)
         sub.add_argument("case")
         sub.add_argument("--json", action="store_true")
 
-        if action == "status":
-            sub.add_argument("--set", dest="state", choices=("open", "closed"), required=True)
+        if action == "assess":
+            sub.add_argument(
+                "--contract",
+                type=Path,
+                help="Reviewed multi-host collection contract; omitted means unknown coverage",
+            )
+            sub.add_argument(
+                "--output-dir", type=Path, help="New assessment report directory"
+            )
+        elif action == "status":
+            sub.add_argument(
+                "--set", dest="state", choices=("open", "closed"), required=True
+            )
             sub.add_argument("--author", required=True)
             sub.add_argument("--reason", required=True)
         elif action == "add":
@@ -89,7 +109,11 @@ def dispatch(arguments):
 
         path = args.output_dir or data_root() / "cases" / name
         value = create_case(path, args.title, args.description)
-        result = {"status": "passed", "case_id": value["case_id"], "case": str(path.resolve())}
+        result = {
+            "status": "passed",
+            "case_id": value["case_id"],
+            "case": str(path.resolve()),
+        }
     elif args.action == "list":
         items = []
 
@@ -105,13 +129,32 @@ def dispatch(arguments):
                     },
                 )
             except (OSError, ValueError, KeyError) as exc:
-                items.append({"path": str(path.parent), "status": "error", "reason": str(exc)})
+                items.append(
+                    {"path": str(path.parent), "status": "error", "reason": str(exc)}
+                )
 
         result = {"status": "passed", "cases": items}
     else:
         root = resolve_case(args.case)
 
-        if args.action == "status":
+        if args.action == "assess":
+            from handlers.case_assessment import assess_case
+
+            output = args.output_dir or data_root() / "reports" / (
+                "assessment-" + uuid4().hex[:12]
+            )
+            report = assess_case(
+                root,
+                output,
+                args.contract,
+                progress=lambda message: print(message, file=sys.stderr, flush=True),
+            )
+            result = {
+                **report,
+                "report": str(output.resolve() / "report.json"),
+                "html": str(output.resolve() / "report.html"),
+            }
+        elif args.action == "status":
             result = set_state(root, args.state, args.author, args.reason)
         elif args.action == "show":
             result = {
@@ -122,7 +165,9 @@ def dispatch(arguments):
         elif args.action == "verify":
             result = verify_case(root)
         elif args.action == "add":
-            print("Copying and verifying evidence snapshot", file=sys.stderr, flush=True)
+            print(
+                "Copying and verifying evidence snapshot", file=sys.stderr, flush=True
+            )
             entry = add_dataset(
                 root,
                 resolve_dataset(args.dataset),
@@ -133,14 +178,19 @@ def dispatch(arguments):
         elif args.action == "note":
             result = {
                 "status": "passed",
-                "note": add_note(root, args.text, args.author, args.attachment, args.row, args.tag),
+                "note": add_note(
+                    root, args.text, args.author, args.attachment, args.row, args.tag
+                ),
             }
         elif args.action == "export":
             result = export_case(root, args.output)
         else:
-            output = args.output_dir or data_root() / "reports" / ("timeline-" + uuid4().hex[:12])
+            output = args.output_dir or data_root() / "reports" / (
+                "timeline-" + uuid4().hex[:12]
+            )
             filters = {
-                key: getattr(args, key) for key in ("host", "user", "process_id", "start", "end")
+                key: getattr(args, key)
+                for key in ("host", "user", "process_id", "start", "end")
             }
             report = build_timeline(
                 root,
@@ -166,6 +216,11 @@ def dispatch(arguments):
             "limitations": report["limitations"],
         }
 
-    emit_result(result, "Case / " + args.action, json_output=args.json, human_payload=human_result)
+    emit_result(
+        result,
+        "Case / " + args.action,
+        json_output=args.json,
+        human_payload=human_result,
+    )
 
     return status_code(result["status"])
