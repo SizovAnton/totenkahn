@@ -44,6 +44,109 @@ Totenkahn supports both standalone local workflows and coordinated evidence vali
 - **Performance Management** — Use native processing, configurable resource budgets and checkpoint recovery for large datasets.
 - **Reporting** — Generate structured JSON, HTML and supported JUnit reports for investigation and automated validation.
 
+## Use Cases
+
+### Detection Engineering
+
+Validate detection logic before introducing rule changes into production environments.
+
+- Evaluate supported Sigma rules against saved security events.
+- Identify missing fields and incompatible data mappings.
+- Inspect individual rule conditions and matching decisions.
+- Compare detection behavior across multiple rule revisions.
+- Identify previously detected events that no longer match.
+
+### Security Operations Center (SOC)
+
+Investigate security events and evaluate the quality of available detection evidence.
+
+- Review collected endpoint telemetry.
+- Investigate missing or unexpected detection results.
+- Analyze security events exported from Elastic and Splunk.
+- Correlate related activity across multiple hosts.
+- Preserve investigation findings and supporting evidence.
+
+### SIEM and EDR Validation
+
+Assess whether endpoint activity is visible in security monitoring systems.
+
+- Compare local Windows events with exported SIEM records.
+- Validate the availability of required telemetry fields.
+- Review event ingestion and normalization results.
+- Verify supported Elastic Security alerts against their original source events.
+- Distinguish missing telemetry from missing detection evidence.
+
+### Sigma Rule Development
+
+Develop and maintain detection rules using reproducible evidence-based tests.
+
+- Inspect supported Sigma syntax and modifiers.
+- Test positive and negative event samples.
+- Evaluate rules against historical datasets.
+- Review detailed explanations of detection decisions.
+- Preserve reusable regression test cases.
+
+### Threat Hunting
+
+Investigate security hypotheses using structured event analysis.
+
+- Search and filter imported security datasets.
+- Build reusable hunting hypotheses.
+- Investigate process relationships and event sequences.
+- Review findings across multiple evidence sources.
+- Convert reviewed findings into reusable detection tests.
+
+### Detection-as-Code and CI/CD
+
+Automate detection quality checks throughout the rule development lifecycle.
+
+- Validate rule changes in automated pipelines.
+- Compare baseline and candidate rules.
+- Detect unexpected changes in detection behavior.
+- Apply configurable regression acceptance criteria.
+- Generate machine-readable validation reports.
+- Integrate detection checks with GitHub Actions.
+
+### Windows Security Telemetry Validation
+
+Assess the availability and quality of Windows security logging.
+
+- Inspect Windows Security and Sysmon process creation events.
+- Verify the presence of command-line and process information.
+- Identify missing telemetry and incomplete observations.
+- Compare collected evidence across Windows hosts.
+- Review telemetry readiness before authorized live testing.
+
+### Purple Team and Security Validation Labs
+
+Support controlled collaboration between security testing and detection engineering teams.
+
+- Observe authorized test activity in isolated environments.
+- Evaluate whether the expected telemetry was generated.
+- Compare observed events with detection rule expectations.
+- Review evidence collected during validation exercises.
+- Document detection coverage limitations and unresolved results.
+
+### Multi-Host Investigation
+
+Analyze evidence collected from multiple endpoints and environments.
+
+- Combine independent evidence sources into investigation cases.
+- Review host identity and source consistency.
+- Evaluate event ordering and clock uncertainty.
+- Identify duplicate and conflicting records.
+- Coordinate approved validation tasks across distributed executors.
+
+### Cybersecurity Research and Education
+
+Provide a reproducible environment for studying detection engineering and security analytics.
+
+- Explore how detection rules evaluate security events.
+- Study the relationship between telemetry and detection logic.
+- Experiment with synthetic datasets and saved observations.
+- Compare rule behavior across different data sources.
+- Demonstrate detection validation and regression testing workflows.
+
 ## Quick Start
 
 Explore Totenkahn using the built-in offline validation suite with synthetic security events.
@@ -123,6 +226,46 @@ Live telemetry collection, automated security testing and external SIEM validati
 - [Event scenarios and correlation](docs/SCENARIO_CORRELATION.md)
 - [Elastic Security alert validation](docs/ACTUAL_ALERT_VALIDATION.md)
 - [Troubleshooting and error reports](docs/GUIDE.md#error-reports-and-troubleshooting)
+
+## How It Works
+
+Totenkahn connects security telemetry, detection logic and supporting evidence into a reproducible validation workflow.
+
+```mermaid
+flowchart TD
+    A[Windows Telemetry] --> D[Evidence Collection and Import]
+    B[Saved Sessions] --> D
+    C[Elastic and Splunk Exports] --> D
+
+    D --> E[Normalization and Integrity Checks]
+
+    E --> F[Sigma Rule Evaluation]
+    E --> G[Threat Hunting]
+    E --> H[Event Correlation]
+
+    F --> I[Detection Results]
+    G --> I
+    H --> I
+
+    I --> J[Reports and Investigation Findings]
+    I --> K[Detection Regression Testing]
+
+    L[Elastic Alert Evidence] --> M[Alert Verification]
+    E --> M
+    M --> J
+
+    K --> N[CI/CD Validation]
+
+    style D fill:#164e63,color:#ffffff
+    style E fill:#155e75,color:#ffffff
+    style I fill:#0f766e,color:#ffffff
+    style J fill:#166534,color:#ffffff
+    style N fill:#166534,color:#ffffff
+```
+
+Detection decisions, telemetry availability and external alert confirmation are evaluated separately.
+
+Every result should be interpreted within the scope of the supplied evidence and the capabilities of the selected validation workflow.
 
 ## Security, restrictions and risks
 
