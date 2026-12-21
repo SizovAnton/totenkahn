@@ -10,7 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from handlers.case_assessment import assess_case, validate_contract
-from handlers.case_store import add_dataset, create_case, export_case, verify_case
+from handlers.case_store import add_dataset, create_case, verify_case
 from handlers.evidence import import_dump, normalize, PROFILES, file_hash
 
 

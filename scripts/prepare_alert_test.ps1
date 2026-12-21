@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$HostId,
     [Parameter(Mandatory = $true)][string]$RuleId,
-    [string]$Space = 'default',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Space = 'default',
     [ValidateRange(60, 3600)][int]$WaitSeconds = 300,
     [Parameter(Mandatory = $true)][string]$OutputDir
 )
@@ -23,29 +23,76 @@ $actionExit = $LASTEXITCODE
 $finished = [DateTimeOffset]::UtcNow
 $deadline = $finished.AddSeconds($WaitSeconds)
 Save-Json 'run.json' ([ordered]@{
-    schema_version = 1; run_id = $runId; marker = $marker; host_id = $HostId
-    rule_id = $RuleId; space = $Space; action_start = $started.ToString('o')
-    action_end = $finished.ToString('o'); observation_deadline = $deadline.ToString('o')
-    collected_at = $finished.ToString('o'); action_succeeded = ($actionExit -eq 0)
-    scope_reviewed = $false; rule_execution_reviewed = $false
+    schema_version = 1
+    run_id = $runId
+    marker = $marker
+    host_id = $HostId
+    rule_id = $RuleId
+    space = $Space
+    action_start = $started.ToString('o')
+    action_end = $finished.ToString('o')
+    observation_deadline = $deadline.ToString('o')
+    collected_at = $finished.ToString('o')
+    action_succeeded = ($actionExit -eq 0)
+    scope_reviewed = $false
+    rule_execution_reviewed = $false
 })
 Save-Json 'events-query.json' @{
-    size = 1000; track_total_hits = $true; _source = $false; fields = @('*')
+    size = 1000
+    track_total_hits = $true
+    _source = $false
+    fields = @(
+        '@timestamp',
+        'host.id',
+        'host.name',
+        'event.dataset',
+        'event.type',
+        'event.action',
+        'event.id',
+        'process.name',
+        'process.pid',
+        'process.command_line'
+    )
     query = @{ bool = @{ filter = @(
         @{ term = @{ 'host.id' = $HostId } },
         @{ term = @{ 'event.dataset' = 'endpoint.events.process' } },
-        @{ match_phrase = @{ 'process.command_line' = $marker } },
-        @{ range = @{ '@timestamp' = @{ gte = $started.ToString('o'); lte = $finished.ToString('o') } } }
+        @{ term = @{ 'event.type' = 'start' } },
+        @{ term = @{ 'process.name' = 'cmd.exe' } },
+        @{ range = @{ '@timestamp' = @{
+            gte = $started.AddSeconds(-2).ToString('o')
+            lte = $finished.AddSeconds(2).ToString('o')
+        } } }
     ) } }
 }
 Save-Json 'alerts-query.json' @{
-    size = 1000; track_total_hits = $true; _source = $false; fields = @('*')
+    size = 1000
+    track_total_hits = $true
+    _source = $false
+    fields = @(
+        '@timestamp',
+        'host.id',
+        'event.kind',
+        'kibana.alert.rule.name',
+        'kibana.alert.rule.rule_id',
+        'kibana.alert.rule.type',
+        'kibana.alert.original_time',
+        'kibana.alert.ancestors.id',
+        'kibana.alert.ancestors.index',
+        'kibana.alert.uuid'
+    )
     query = @{ bool = @{ filter = @(
         @{ term = @{ 'kibana.alert.rule.rule_id' = $RuleId } },
         @{ term = @{ 'host.id' = $HostId } },
-        @{ range = @{ '@timestamp' = @{ gte = $started.ToString('o'); lte = $deadline.ToString('o') } } }
+        @{ range = @{ '@timestamp' = @{
+            gte = $started.ToString('o')
+            lte = $deadline.ToString('o')
+        } } }
     ) } }
 }
+$eventsQuery = [IO.File]::ReadAllText((Join-Path $OutputDir 'events-query.json'))
+$alertsQuery = [IO.File]::ReadAllText((Join-Path $OutputDir 'alerts-query.json'))
+$console = "POST logs-endpoint.events.process-*/_search`n$eventsQuery`n`nPOST .alerts-security.alerts-$Space/_search`n$alertsQuery`n"
+[IO.File]::WriteAllText((Join-Path $OutputDir 'dev-tools.txt'),$console,$encoding)
 Write-Host "Marker: $marker"
 Write-Host "Observation deadline (UTC): $($deadline.ToString('o'))"
 Write-Host 'Read the live acceptance guide before setting review declarations. No rule or protection settings were changed.'

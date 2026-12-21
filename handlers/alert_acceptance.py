@@ -1,3 +1,4 @@
+from reporting import atomic_write
 import copy
 from pathlib import Path
 from handlers.alert_validation import run_alert_validation, save_json
@@ -136,5 +137,5 @@ def run_alert_acceptance(output):
         "scope": "Synthetic offline alert contract controls; no real Elastic alert or action executed",
         "checks": checks,
     }
-    save_json(output / "report.json", result)
+    atomic_write.write_json(output / "report.json", result, newline=False)
     return result

@@ -96,6 +96,9 @@ def main(argv):
             command.add_argument("arguments", nargs=argparse.REMAINDER)
 
     args = parser.parse_args(argv)
+    from handlers.access import current
+
+    current().require("reports" if args.operation in ("inspect", "status") else "admin")
 
     if args.operation == "run":
         arguments = (

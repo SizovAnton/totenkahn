@@ -20,18 +20,32 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - name: Reject tracked local artifacts
+        run: |
+          $tracked = @(git ls-files --cached --ignored --exclude-from=.gitignore)
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($tracked.Count) { throw "Tracked files match .gitignore. Check git ls-files -ci --exclude-from=.gitignore" }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
       - name: Install pinned development dependencies
         run: |
-          python -m pip install PyYAML==6.0.3 rich==15.0.0 -r requirements-quality.txt
+          python -m pip install -r requirements.txt -r requirements-quality.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip check
           exit $LASTEXITCODE
+      - name: Build and compare column engines
+        run: |
+          python -B scripts/build_native.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/benchmark_columns.py --rows 10000
+          exit $LASTEXITCODE
+      - name: Two-node mTLS evidence acceptance
+        if: runner.os == 'Linux'
+        run: python -B scripts/check_fleet_tls.py
       - name: Static quality
         run: |
           python -B scripts/check_quality.py --output-dir ci-results/quality
@@ -63,9 +77,45 @@ jobs:
         run: |
           python -B main.py ci --config examples/ci/pipeline.json --output-dir ci-results/detection
           exit $LASTEXITCODE
+      - name: Check campaign decisions, report integrity and performance
+        run: python -B scripts/check_ci_gates.py --ci-dir ci-results/detection --output-dir ci-results/gates
+      - name: Summarize validation
+        if: always()
+        run: |
+          "## Totenkahn validation on $env:RUNNER_OS" >> $env:GITHUB_STEP_SUMMARY
+          "| Check | Result |" >> $env:GITHUB_STEP_SUMMARY
+          "|---|---|" >> $env:GITHUB_STEP_SUMMARY
+          $labels = @{quality='Static quality';source='Source regression';detection='Saved evidence';gates='Combined result'}
+          foreach ($check in 'quality','source','detection','gates') {
+            $file = "ci-results/$check/report.json"
+            $state = 'incomplete'
+            if (Test-Path -LiteralPath $file) {
+              $data = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+              if ($data.status -in 'passed','failed','error','needs_verification') { $state = $data.status }
+            }
+            "| $($labels[$check]) | $state |" >> $env:GITHUB_STEP_SUMMARY
+          }
+          if (Test-Path -LiteralPath ci-results/gates/report.json) {
+            $checks = (Get-Content -LiteralPath ci-results/gates/report.json -Raw | ConvertFrom-Json).checks
+            foreach ($key in 'detection','campaign','performance') {
+              $item = $checks.$key
+              $detail = if ($item.status -eq 'passed') { 'passed' } else { 'blocked - see gates/report.json' }
+              $label = if ($key -eq 'detection') { 'Report integrity' } else { $key }
+              "| $label | $detail |" >> $env:GITHUB_STEP_SUMMARY
+            }
+            "" >> $env:GITHUB_STEP_SUMMARY
+            if ($checks.campaign.status -eq 'passed') {
+              "Campaign - alpha matched, beta did not match. Pending evidence and a deliberate mismatch both blocked CI." >> $env:GITHUB_STEP_SUMMARY
+            }
+            if ($checks.performance.status -eq 'passed') {
+              $times = $checks.performance.median_seconds
+              "Median seconds for 10,000 rows (3 runs) - Python $([math]::Round($times.python,3)), C++ $([math]::Round($times.native,3)), auto $([math]::Round($times.auto,3))." >> $env:GITHUB_STEP_SUMMARY
+            }
+          }
+          "Synthetic evidence only. See source/regression.txt for failing tests." >> $env:GITHUB_STEP_SUMMARY
       - name: Preserve diagnostics even after failures
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-results/

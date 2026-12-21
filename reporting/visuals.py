@@ -108,7 +108,11 @@ def legend():
                 )
             ),
         )
-        + "<br>Match / Unmatch describe rule decisions. met / not_met describe test expectations. Insufficient data is not a test failure. Arrows show evaluation dependencies, not causality.</p>"
+        + (
+            '<br>Match / Unmatch describe rule decisions. met / not_met describe test '
+            'expectations. Insufficient data is not a test failure. Arrows show evaluation '
+            'dependencies, not causality.</p>'
+        )
     )
 
 
@@ -120,7 +124,11 @@ def evaluation_trace(evaluation):
 
     parts = [
         '<div class="trace"><h4>Evaluation relationships</h4>',
-        '<p class="trace-note">Field checks feed named blocks; the condition combines those blocks. Negation and alternative branches can change how a block affects the final decision.</p>',
+        (
+            '<p class="trace-note">Field checks feed named blocks; the condition combines those '
+            'blocks. Negation and alternative branches can change how a block affects the final '
+            'decision.</p>'
+        ),
     ]
 
     for block, fields in checks.items():
@@ -212,7 +220,10 @@ def comparison_table(before, after, title):
         + escape(title)
         + "</h4>"
         + (
-            '<div class="checks-scroll"><table class="compare-table"><thead><tr><th>Field path</th><th>Baseline</th><th>Candidate</th></tr></thead><tbody>'
+            (
+                '<div class="checks-scroll"><table class="compare-table"><thead><tr><th>Field '
+                'path</th><th>Baseline</th><th>Candidate</th></tr></thead><tbody>'
+            )
             + "".join(rows)
             + "</tbody></table></div>"
             if rows

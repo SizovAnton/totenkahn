@@ -104,6 +104,30 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(self.req["channels"], [t.SYSMON])
         self.assertFalse(self.req["audit_process_creation"])
 
+    def test_security_only_rechecks_on_each_interval(self):
+        for background in (False, True, True):
+            t.inspect(ROOT, self.req, probe=self.backend, root=self.root, background=background)
+        self.assertEqual(self.calls, [
+            {"action": "observe", "channels": ["Security"], "scope": "security_only"}
+        ] * 3)
+
+    def test_sysmon_and_combined_need_inventory(self):
+        self.use_sysmon()
+        self.plan()
+        del self.rule["logsource"]["service"]
+        self.req = t.requirements(self.rule, self.config)
+        self.assertEqual(set(self.req["channels"]), t.CHANNELS)
+        self.plan()
+        self.assertTrue(all("scope" not in request for request in self.calls))
+
+    def test_full_check_and_changes_keep_inventory(self):
+        t.inspect(ROOT, self.req, probe=self.backend, root=self.root, full=True)
+        self.assertNotIn("scope", self.calls[-1])
+        self.assertEqual(self.prepare()["status"], "passed")
+        self.restore()
+        self.assertTrue(self.mutations())
+        self.assertTrue(all("scope" not in request for request in self.calls[2:]))
+
     def test_unknown_category_is_not_certified(self):
         self.rule["logsource"]["category"] = "invented"
 
@@ -141,6 +165,27 @@ class TelemetryTests(unittest.TestCase):
         . ([scriptblock]::Create($interop.Extent.Text))
         $fn=$tree.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq \'Same\'},$true)
         . ([scriptblock]::Create($fn.Extent.Text))
+        $ErrorActionPreference='Stop'
+        $inventory=$tree.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-SysmonInventory'},$true)
+        . ([scriptblock]::Create($inventory.Extent.Text))
+        $script:calls=@()
+        function Get-WindowsOptionalFeature { $script:calls+='features' }
+        function Get-CimInstance { $script:calls+=$args[0] }
+        $result=@{errors=@{}}
+        Read-SysmonInventory $result @('Security') 'security_only'
+        if ($script:calls.Count -or $result.native_sysmon -ne 'NotChecked') {throw 'Security probe ran inventory'}
+        $sysmon='Microsoft-Windows-Sysmon/Operational'
+        foreach ($case in @(
+            @{channels=@('Security');scope='full'},
+            @{channels=@('Security');scope=$null},
+            @{channels=@($sysmon);scope='security_only'},
+            @{channels=@('Security',$sysmon);scope='security_only'}
+        )) {
+            $script:calls=@()
+            Read-SysmonInventory $result $case.channels $case.scope
+            if (($script:calls -join ',') -ne 'features,Win32_Service,Win32_SystemDriver' -or
+                $result.errors.Count -or $result.native_sysmon -ne 'Absent') {throw 'Missing full inventory'}
+        }
         $expected=\'{"value":1,"exists":true,"kind":"DWord"}\'|ConvertFrom-Json
         if (-not (Same @{kind=\'DWord\';exists=$true;value=1} $expected)) {throw \'Equal snapshots rejected\'}
         if (Same @{kind=\'DWord\';exists=$true;value=0} $expected) {throw \'Different snapshots accepted\'}

@@ -29,6 +29,7 @@ from reporting.html_report import (
     render_event_evaluation,
     render_event_fields,
     render_event_search,
+    report_policy,
 )
 
 
@@ -209,7 +210,10 @@ def run_regression(suite_path, baseline_path, candidate_path):
         "summary": summary,
         "cases": cases,
         "sessions": sessions,
-        "limitations": "Telemetry v1 remains not_assessed. Sufficient means only declared requirements passed. Rule matches do not prove external SIEM alerts or causality.",
+        "limitations": (
+            'Telemetry v1 remains not_assessed. Sufficient means only declared requirements '
+            'passed. Rule matches do not prove external SIEM alerts or causality.'
+        ),
     }
 
 
@@ -393,7 +397,10 @@ def build_regression_html(report):
             )
 
     summary_table = (
-        '<table class="fields"><thead><tr><th>Case</th><th>Comparison</th><th>Baseline</th><th>Candidate</th></tr></thead><tbody>'
+        (
+            '<table '
+            'class="fields"><thead><tr><th>Case</th><th>Comparison</th><th>Baseline</th><th>Candidate</th></tr></thead><tbody>'
+        )
         + "".join(case_links)
         + "</tbody></table>"
     )
@@ -460,7 +467,9 @@ def build_regression_html(report):
             content.append(navigation + render_event_search())
 
     return (
-        """<!doctype html><html lang="en"><head><meta charset="utf-8">
+        """<!doctype html><html lang="en"><head><meta charset="utf-8">"""
+        + report_policy(search=True)
+        + """
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TOTENKAHN — Regression report</title><style>
 body {font:16px/1.5 system-ui,sans-serif;color:#172033;background:#f3f5f8;margin:0;padding-bottom:80px}

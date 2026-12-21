@@ -1,7 +1,8 @@
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,7 +24,9 @@ from handlers.cli_result import STATUS_CODES, status_code, run_cli
 from handlers.version import VERSION
 from handlers.process_control import terminate_process
 
-PACKAGES = ("PyInstaller==6.22.3", "PyYAML==6.0.3", "rich==15.0.0")
+PACKAGES = ("PyInstaller==6.22.3",)
+RELEASE_DOCUMENTS = ("README.md", "LICENSE", "NOTICE", "CHANGELOG.md")
+RELEASE_NOTES = f"docs/RELEASE_NOTES_v{VERSION}.md"
 
 
 def snapshot(root):
@@ -32,12 +35,12 @@ def snapshot(root):
         for name in (
             "main.py",
             "totenkahn_setup.py",
-            "validation.py",
             "prepare_acceptance_release.py",
-            "README.md",
-            "LICENSE",
+            *RELEASE_DOCUMENTS,
             "pyrightconfig.json",
+            "requirements.txt",
             "requirements-quality.txt",
+            "scripts/fixtures/atomic-T1033.LICENSE.txt",
         )
     ]
 
@@ -54,7 +57,11 @@ def snapshot(root):
             ),
         )
 
-    paths.extend(p for p in (root / "docs").rglob("*.md") if p.is_file())
+    paths.extend((root / "native").glob("*.cpp"))
+    docs = [p for p in (root / "docs").rglob("*.md") if p.is_file()]
+    if root / RELEASE_NOTES not in docs:
+        raise ValueError(f"Missing release notes for {VERSION}: {RELEASE_NOTES}")
+    paths.extend(docs)
 
     paths.extend(
         (
@@ -121,6 +128,26 @@ def run_step(command, log, cwd, timeout=900, allowed=(0,)):
     return process.returncode
 
 
+def check_distribution_files(release):
+    from handlers.release_manifest import collect_release_files
+
+    marker = re.compile(rb"-----BEGIN (?:[A-Z0-9-]+ ){0,4}PRIVATE KEY-----")
+    for name, path in collect_release_files(release).items():
+        lower = path.name.lower()
+        if (lower.endswith((".key", ".pfx", ".p12", ".pair", ".env", ".kdbx", ".jks"))
+                or lower.startswith(".env.") or lower in {"id_rsa", "id_ed25519", "id_ecdsa"}):
+            raise ValueError("Sensitive file in distribution: " + name)
+        # Inspect text and PEM payloads even when the file has been renamed.
+        if path.suffix.lower() not in {".exe", ".dll", ".pyd", ".zip", ".gz"}:
+            with path.open("rb") as stream:
+                tail = b""
+                while chunk := stream.read(65536):
+                    data = tail + chunk
+                    if marker.search(data):
+                        raise ValueError("Private key marker in distribution: " + name)
+                    tail = data[-128:]
+
+
 def package_release(root, build, baseline):
     from importlib.metadata import distributions
 
@@ -165,25 +192,28 @@ def package_release(root, build, baseline):
         "dependencies.lock.json",
         "atomic-files.lock.json",
     ):
-        shutil.copy2(root / "config" / name, release / "config" / name)
+        target = release / "config" / name
+        shutil.copy2(root / "config" / name, target)
+        if describe_file(target) != expected["config/" + name]:
+            raise ValueError("Packaged configuration differs from reviewed input: " + name)
 
     (release / "config/config.json").write_text("{}\n", encoding="utf-8")
     (release / "scripts").mkdir()
 
-    for source in (root / "scripts").glob("*.ps1"):
-        shutil.copy2(source, release / "scripts" / source.name)
-
-    shutil.copytree(
-        root / "examples",
-        release / "examples",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-
-    if (root / "docs").is_dir():
-        shutil.copytree(root / "docs", release / "docs")
-
-    for name in ("README.md", "LICENSE"):
-        shutil.copy2(root / name, release / name)
+    # Export only reviewed inputs, including only snapshotted Markdown under docs.
+    for name, metadata in expected.items():
+        relative = Path(name)
+        if not (
+            name in RELEASE_DOCUMENTS
+            or name.startswith(("examples/", "docs/"))
+            or (relative.parent == Path("scripts") and relative.suffix == ".ps1")
+        ):
+            continue
+        target = release / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / relative, target)
+        if describe_file(target) != metadata:
+            raise ValueError("Packaged source differs from reviewed input: " + name)
 
     shutil.copy2(build / "build-environment.txt", release / "build-environment.txt")
 
@@ -243,6 +273,7 @@ def package_release(root, build, baseline):
     if snapshot(root) != expected:
         raise ValueError("Source inputs changed while packaging")
 
+    check_distribution_files(release)
     write_manifest(
         release,
         build_manifest(
@@ -322,12 +353,45 @@ def main():
                 "install",
                 *PACKAGES,
                 "-r",
+                ROOT / "requirements.txt",
+                "-r",
                 ROOT / "requirements-quality.txt",
             ],
             build / "02-dependencies.log",
             ROOT,
         )
         run_step([python, "-m", "pip", "check"], build / "03-pip-check.log", ROOT)
+        native = ROOT / "build/native/tk_columns.dll"
+        compiled = (
+            run_step(
+                [python, "-B", ROOT / "scripts/build_native.py"],
+                build / "native-build.log",
+                ROOT,
+                allowed=(0,) if os.environ.get("GITHUB_ACTIONS") == "true" else (0, 3),
+            )
+            == 0
+        )
+        if compiled:
+            report["native_columns"] = describe_file(native)
+            run_step(
+                [
+                    python,
+                    "-B",
+                    ROOT / "scripts/benchmark_columns.py",
+                    "--rows",
+                    "10000",
+                ],
+                build / "native-parity.log",
+                ROOT,
+            )
+        else:
+            report["native_columns"] = {
+                "status": "python_only",
+                "reason": "C++20 compiler unavailable",
+            }
+            print(
+                "Compiler unavailable. Packaging Python column engine only.", flush=True
+            )
         run_step([python, "-m", "pip", "freeze"], build / "build-environment.txt", ROOT)
         run_step(
             [
@@ -363,6 +427,11 @@ def main():
                     "-m",
                     "PyInstaller",
                     "--onedir",
+                    *(
+                        ["--add-binary", str(native) + ";."]
+                        if compiled and name == "totenkahn"
+                        else []
+                    ),
                     "--console",
                     "--noupx",
                     "--name",
@@ -415,8 +484,24 @@ def main():
             ROOT,
         )
         report["ci_report"] = str(build / "ci/report.json")
+        if compiled:
+            run_step(
+                [
+                    python,
+                    "-B",
+                    ROOT / "scripts/check_ci_gates.py",
+                    "--ci-dir",
+                    build / "ci",
+                    "--output-dir",
+                    build / "gates",
+                ],
+                build / "ci-gates.log",
+                ROOT,
+            )
+            report["ci_gates"] = describe_file(build / "gates/report.json")
+        report["release_manifest"] = describe_file(release / "release-manifest.json")
         run_step(
-            [release / "totenkahn.exe", "test", "auto", "--help"],
+            [release / "totenkahn.exe", "auto", "--help"],
             build / "06-test-help.log",
             ROOT,
         )
@@ -490,6 +575,8 @@ def main():
                 "dump",
                 "import",
                 release / "examples/dumps/generic.jsonl",
+                "--engine",
+                "native" if compiled else "python",
                 "--profile",
                 "generic-v1",
                 "--output-dir",

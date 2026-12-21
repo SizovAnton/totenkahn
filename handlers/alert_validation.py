@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 import hashlib
 import json
 import re
@@ -163,6 +164,10 @@ def ancestors(document):
     fields = document.get("fields")
     if isinstance(fields, dict):
         grouped = fields.get("kibana.alert.ancestors")
+        if grouped is not None and (
+            "kibana.alert.ancestors.index" in fields or "kibana.alert.ancestors.id" in fields
+        ):
+            return []
         if isinstance(grouped, list) and all(isinstance(a, dict) for a in grouped):
             return [
                 (scalar({"fields": a}, "index"), scalar({"fields": a}, "id"))
@@ -186,6 +191,22 @@ def ancestors(document):
     if isinstance(value, list) and all(isinstance(a, dict) for a in value):
         return [(a.get("index"), a.get("id")) for a in value]
     return []
+
+
+def process_start(document):
+    fields = document.get("fields")
+    source = document.get("_source", {})
+    for key in ("event.type", "event.action"):
+        if isinstance(fields, dict):
+            supplied = key in fields
+        else:
+            nested = source.get("event") if isinstance(source, dict) else None
+            supplied = (isinstance(source, dict) and key in source) or (
+                isinstance(nested, dict) and key.split(".")[1] in nested
+            )
+        if supplied and scalar(document, key) != "start":
+            return False
+    return True
 
 
 def evaluate_alerts(spec, events_response, alerts_response):
@@ -216,6 +237,7 @@ def evaluate_alerts(spec, events_response, alerts_response):
                 r"(?:^|[\s\"'])" + re.escape(spec["marker"]) + r"(?=$|[\s\"'])", command
             )
             is not None,
+            "process_start": process_start(event),
             "action_time": in_window(scalar(event, "@timestamp"), start, end),
             "process_event": scalar(event, "event.dataset")
             == "endpoint.events.process",
@@ -385,7 +407,12 @@ def run_alert_validation(contract_path, events_path, alerts_path, output):
                 "size": len(raw),
                 "sha256": hashlib.sha256(raw).hexdigest(),
             }
-            values.append(DECODER.decode(raw.decode("utf-8-sig")))
+            try:
+                values.append(DECODER.decode(raw.decode("utf-8-sig")))
+            except ValueError as exc:
+                if b'"""' in raw:
+                    raise ValueError(f"{name}: Kibana triple quotes detected. Export the original JSON response without Console formatting.") from exc
+                raise ValueError(f"{name}: invalid JSON ({type(exc).__name__})") from exc
         result = evaluate_alerts(*values)
     except (ValueError, TypeError, KeyError, OSError, UnicodeError) as exc:
         result.update(
@@ -406,7 +433,7 @@ def run_alert_validation(contract_path, events_path, alerts_path, output):
         f'<a href="originals/{name}">{escape(name)}</a>' for name in provenance
     )
     (output / "report.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Alert validation</title><style>'
+        '<!doctype html><meta charset="utf-8">' + STATIC_POLICY + '<title>Alert validation</title><style>'
         + STYLE
         + "</style><h1>Actual alert validation</h1><p>"
         + escape(str(result.get("reason", "")))

@@ -1,3 +1,5 @@
+from reporting import atomic_write
+from handlers.process_control import finish_worker
 import json
 from pathlib import Path
 import shutil
@@ -36,51 +38,51 @@ def supervise(
                 stdout=stdout,
                 stderr=stderr,
             )
-            announced = 0
-            while True:
-                code = process.poll()
-                elapsed = time.monotonic() - started
-                rss = process_rss(process.pid) if code is None else None
-                size = directory_bytes(usage_root)
-                free = shutil.disk_usage(folder).free
-                if rss is not None:
-                    result["rss_samples"] += 1
-                    result["peak_sampled_rss_bytes"] = max(
-                        result["peak_sampled_rss_bytes"], rss
-                    )
-                result["max_observed_output_bytes"] = max(
-                    result["max_observed_output_bytes"], size
+        announced = 0
+        while True:
+            code = process.poll()
+            elapsed = time.monotonic() - started
+            rss = process_rss(process.pid) if code is None else None
+            size = directory_bytes(usage_root)
+            free = shutil.disk_usage(folder).free
+            if rss is not None:
+                result["rss_samples"] += 1
+                result["peak_sampled_rss_bytes"] = max(
+                    result["peak_sampled_rss_bytes"], rss
                 )
-                breaches = []
-                if elapsed > seconds:
-                    breaches.append("time_budget_seconds")
-                if rss is not None and rss > rss_mib * 1024**2:
-                    breaches.append("sampled_worker_rss_mib")
-                if size > output_mib * 1024**2:
-                    breaches.append("logical_output_mib")
-                if free < free_mib * 1024**2:
-                    breaches.append("minimum_free_mib")
-                if breaches:
-                    result.update(status="resource_limited", reason=", ".join(breaches))
-                    break
-                if code is not None:
+            result["max_observed_output_bytes"] = max(
+                result["max_observed_output_bytes"], size
+            )
+            breaches = []
+            if elapsed > seconds:
+                breaches.append("time_budget_seconds")
+            if rss is not None and rss > rss_mib * 1024**2:
+                breaches.append("sampled_worker_rss_mib")
+            if size > output_mib * 1024**2:
+                breaches.append("logical_output_mib")
+            if free < free_mib * 1024**2:
+                breaches.append("minimum_free_mib")
+            if breaches:
+                result.update(status="resource_limited", reason=", ".join(breaches))
+                break
+            if code is not None:
+                result.update(
+                    status="passed" if code == 0 else "error", exit_code=code
+                )
+                if code == 0 and not result["rss_samples"]:
                     result.update(
-                        status="passed" if code == 0 else "error", exit_code=code
+                        status="needs_verification",
+                        reason="Worker RSS could not be measured",
                     )
-                    if code == 0 and not result["rss_samples"]:
-                        result.update(
-                            status="needs_verification",
-                            reason="Worker RSS could not be measured",
-                        )
-                    break
-                if elapsed - announced >= 10:
-                    print(
-                        f"Capacity worker: {elapsed:.0f}s; output {size / 1024**2:.1f} MiB; peak sampled RSS {result['peak_sampled_rss_bytes'] / 1024**2:.1f} MiB",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    announced = elapsed
-                time.sleep(0.25)
+                break
+            if elapsed - announced >= 10:
+                print(
+                    f"Capacity worker: {elapsed:.0f}s; output {size / 1024**2:.1f} MiB; peak sampled RSS {result['peak_sampled_rss_bytes'] / 1024**2:.1f} MiB",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                announced = elapsed
+            time.sleep(0.25)
     except KeyboardInterrupt:
         result.update(
             status="interrupted", reason="Operator cancelled capacity acceptance"
@@ -89,12 +91,16 @@ def supervise(
         result.update(status="error", reason=str(exc))
     finally:
         if process is not None:
-            if process.poll() is None:
-                process.kill()
-            result["exit_code"] = process.wait(timeout=10)
+            try:
+                result["exit_code"] = finish_worker(
+                    process, folder / "stdout.txt", folder / "stderr.txt"
+                )
+            except (OSError, RuntimeError) as exc:
+                result["stop_reason"] = result["reason"]
+                result.update(status="error", reason=str(exc), exit_code=process.returncode)
         result["seconds"] = round(time.monotonic() - started, 3)
-        (folder / "supervisor.json").write_text(
-            json.dumps(result, indent=2), encoding="utf-8"
+        atomic_write.write_json(
+            folder / "supervisor.json", result, newline=False, ensure_ascii=True
         )
     return result
 
@@ -154,15 +160,13 @@ def run_capacity(
 
     def save():
         save_import_manifest(output, report)
-        (output / "report.json").write_text(
-            json.dumps(report, indent=2), encoding="utf-8"
-        )
-        (output / "report.html").write_text(
+        atomic_write.write_json(output / "report.json", report, newline=False, ensure_ascii=True)
+        atomic_write.write_text(
+            output / "report.html",
             document(
                 "Capacity acceptance",
                 "<h1>Capacity and operational reliability</h1>" + value_html(report),
             ),
-            encoding="utf-8",
         )
 
     save()
@@ -241,12 +245,13 @@ def run_capacity(
     except KeyboardInterrupt:
         report.update(status="interrupted", reason="Capacity acceptance interrupted")
     except (OSError, ValueError, KeyError) as exc:
+        if getattr(exc, "report_target", None):
+            raise
         report.update(status="error", reason=str(exc))
-    finally:
-        report["completed_sizes"] = [
-            s["events"]
-            for s in report["samples"]
-            if s["supervision"]["status"] == "passed"
-        ]
-        save()
+    report["completed_sizes"] = [
+        s["events"]
+        for s in report["samples"]
+        if s["supervision"]["status"] == "passed"
+    ]
+    save()
     return report

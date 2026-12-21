@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from collections import defaultdict
 from contextlib import closing
 from datetime import datetime
@@ -24,10 +25,7 @@ LIMITS = {"records": 10000, "search_nodes": 100000, "matches": 100}
 
 
 def name(value):
-    return (
-        isinstance(value, str)
-        and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value) is not None
-    )
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value) is not None
 
 
 def validate_scenario(value):
@@ -64,11 +62,7 @@ def validate_scenario(value):
     if value["order"] not in ("ordered", "unordered"):
         raise ValueError("order must be ordered or unordered")
     span = value["max_span_seconds"]
-    if (
-        type(span) not in (int, float)
-        or not math.isfinite(span)
-        or not 0 < span <= 86400
-    ):
+    if type(span) not in (int, float) or not math.isfinite(span) or not 0 < span <= 86400:
         raise ValueError("max_span_seconds must be finite and in (0, 86400]")
     steps = value["steps"]
     if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
@@ -85,18 +79,14 @@ def validate_scenario(value):
             raise ValueError("Step IDs must be unique safe names")
         seen.add(step["id"])
         if type(step["min_count"]) is not int or not 1 <= step["min_count"] <= 20:
-            raise ValueError(
-                "Step min_count must be 1..20; each occurrence is used at most once"
-            )
+            raise ValueError("Step min_count must be 1..20; each occurrence is used at most once")
         if "attachments" in step and (
             not isinstance(step["attachments"], list)
             or not step["attachments"]
             or any(not isinstance(a, str) or not a.strip() for a in step["attachments"])
             or len(set(step["attachments"])) != len(step["attachments"])
         ):
-            raise ValueError(
-                "attachments must be a nonempty array of unique exact labels"
-            )
+            raise ValueError("attachments must be a nonempty array of unique exact labels")
         validate_expression(step["where"])
     join = value["join"]
     if not isinstance(join, dict):
@@ -111,8 +101,7 @@ def validate_scenario(value):
             "explicit join",
         )
         if any(
-            not isinstance(join[k], str) or not join[k].strip()
-            for k in ("namespace", "evidence")
+            not isinstance(join[k], str) or not join[k].strip() for k in ("namespace", "evidence")
         ):
             raise ValueError("Explicit joins require a namespace and review rationale")
         fields = join["fields"]
@@ -156,11 +145,7 @@ def join_identity(record, join):
     values = []
     for path in join["fields"]:
         present, value = pointer(record["event"], path)
-        key = (
-            path[1:].replace("~1", "/").replace("~0", "~")
-            if path.count("/") == 1
-            else None
-        )
+        key = path[1:].replace("~1", "/").replace("~0", "~") if path.count("/") == 1 else None
         trace = record["mapping"].get(key, {})
         if (
             not present
@@ -303,9 +288,7 @@ def correlate(records, scenario, duplicates=(), identity_conflicts=False, limits
                 if key is None:
                     reasons.append(basis)
                 if identity_conflicts:
-                    reasons.append(
-                        "Collection contract contains conflicting host identities"
-                    )
+                    reasons.append("Collection contract contains conflicting host identities")
                 if number in duplicates:
                     reasons.append(
                         "Repeated source, native ID or identical-content candidate cannot establish an independent occurrence"
@@ -314,11 +297,7 @@ def correlate(records, scenario, duplicates=(), identity_conflicts=False, limits
                     reasons.extend(record["issues"])
                 if reasons:
                     result = None
-            label = (
-                "match"
-                if result is True
-                else "no_match" if result is False else "unknown"
-            )
+            label = "match" if result is True else "no_match" if result is False else "unknown"
             counts[index][label] += 1
             unknown |= result is None
             checks.append(
@@ -348,10 +327,7 @@ def correlate(records, scenario, duplicates=(), identity_conflicts=False, limits
                 ],
             }
         )
-        if any(
-            len(pool) < step["min_count"]
-            for step, pool in zip(scenario["steps"], pools)
-        ):
+        if any(len(pool) < step["min_count"] for step, pool in zip(scenario["steps"], pools)):
             continue
 
         def visit(index, chosen, used):
@@ -380,9 +356,7 @@ def correlate(records, scenario, duplicates=(), identity_conflicts=False, limits
                     if len(rejected) < 100:
                         rejected.append(sequence)
                 return
-            for selected in combinations(
-                pools[index], scenario["steps"][index]["min_count"]
-            ):
+            for selected in combinations(pools[index], scenario["steps"][index]["min_count"]):
                 budget["nodes"] += 1
                 if budget["nodes"] > limits["search_nodes"]:
                     budget["limited"] = True
@@ -400,11 +374,7 @@ def correlate(records, scenario, duplicates=(), identity_conflicts=False, limits
     outcome = (
         "matched"
         if matches
-        else (
-            "insufficient_data"
-            if unknown or budget["limited"]
-            else "not_matched_in_selection"
-        )
+        else ("insufficient_data" if unknown or budget["limited"] else "not_matched_in_selection")
     )
     return {
         "outcome": outcome,
@@ -452,15 +422,13 @@ def write_report(output, report):
             + "</article>"
         )
     (output / "report.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario evidence</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        + STATIC_POLICY
+        + '<title>Scenario evidence</title>'
         + STYLE
         + "<body><h1>Scenario evidence</h1>"
         + render_value(
-            {
-                k: v
-                for k, v in report.items()
-                if k not in {"matches", "rejected_samples", "groups"}
-            }
+            {k: v for k, v in report.items() if k not in {"matches", "rejected_samples", "groups"}}
         )
         + "".join(sections)
         + "<details><summary>Group thresholds</summary>"
@@ -494,11 +462,17 @@ def run_scenario(case, spec, output, contract=None):
         "outcome": "not_evaluated",
         "started_at": utc_now(),
         "scenario_sha256": file_hash(output / "scenario.json"),
-        "scope": "Patterns in supplied evidence under explicit join/time declarations; not causality, compromise or a SIEM alert",
+        "scope": (
+            'Patterns in supplied evidence under explicit join/time declarations; not causality, '
+            'compromise or a SIEM alert'
+        ),
         "limits": dict(LIMITS),
         "limitations": [
             "Absence in selected exports does not prove an action never occurred",
-            "Same-host ordering uses recorded wall-clock timestamps; clock rollback and collector coverage are not certified",
+            (
+                'Same-host ordering uses recorded wall-clock timestamps; clock rollback and '
+                'collector coverage are not certified'
+            ),
         ],
         "atomic_tests_executed": 0,
     }
@@ -506,22 +480,13 @@ def run_scenario(case, spec, output, contract=None):
         assessment = output / "assessment"
         assessed = assess_case(case, assessment, contract)
         if assessed["status"] not in {"passed", "needs_verification"}:
-            raise ValueError(
-                "Evidence assessment did not complete: " + str(assessed.get("reason"))
-            )
+            raise ValueError("Evidence assessment did not complete: " + str(assessed.get("reason")))
         labels = {c["attachment"] for c in assessed["collections"]}
         missing = sorted(
-            {
-                a
-                for s in scenario["steps"]
-                for a in s.get("attachments", [])
-                if a not in labels
-            }
+            {a for s in scenario["steps"] for a in s.get("attachments", []) if a not in labels}
         )
         if missing:
-            raise ValueError(
-                "Scenario references unknown attachment labels: " + ", ".join(missing)
-            )
+            raise ValueError("Scenario references unknown attachment labels: " + ", ".join(missing))
         report["case_sha256"] = assessed["case_sha256"]
         report["assessment_sha256"] = file_hash(assessment / "report.json")
         report["records_sha256"] = file_hash(assessment / "records.jsonl")
@@ -539,9 +504,7 @@ def run_scenario(case, spec, output, contract=None):
         else:
             records = [
                 json.loads(line)
-                for line in (assessment / "records.jsonl")
-                .read_text(encoding="utf-8")
-                .splitlines()
+                for line in (assessment / "records.jsonl").read_text(encoding="utf-8").splitlines()
             ]
             result = correlate(
                 records,
@@ -569,18 +532,16 @@ def run_scenario(case, spec, output, contract=None):
                     + "</article>"
                     for i, c in enumerate(checks[offset : offset + 100])
                 )
-                previous = (
-                    f'<a href="checks-{offset//100:04d}.html">Previous</a>'
-                    if offset
-                    else ""
-                )
+                previous = f'<a href="checks-{offset//100:04d}.html">Previous</a>' if offset else ""
                 following = (
                     f'<a href="checks-{offset//100+2:04d}.html">Next</a>'
                     if offset + 100 < len(checks)
                     else ""
                 )
                 (output / page).write_text(
-                    '<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario predicate checks</title>'
+                    '<!doctype html><html lang="en"><meta charset="utf-8">'
+                    + STATIC_POLICY
+                    + '<title>Scenario predicate checks</title>'
                     + STYLE
                     + '<body><a href="report.html">Scenario summary</a> '
                     + previous
@@ -600,9 +561,7 @@ def run_scenario(case, spec, output, contract=None):
             for match in result["matches"]:
                 for step in match["steps"]:
                     for ref in step["records"]:
-                        ref["check_page"] = locations[
-                            (step["id"], ref["record_number"])
-                        ]
+                        ref["check_page"] = locations[(step["id"], ref["record_number"])]
             report.update(result)
             report["check_pages"] = pages
             report["checks_sha256"] = file_hash(output / "checks.jsonl")
@@ -616,7 +575,10 @@ def run_scenario(case, spec, output, contract=None):
             report["status"] = "needs_verification" if review else "passed"
             report["reason"] = {
                 "matched": "At least one distinct evidence sequence satisfies the declared predicates, join and time constraints",
-                "not_matched_in_selection": "No sequence satisfies this scenario in the supplied selection; this does not prove absence of activity",
+                "not_matched_in_selection": (
+                    'No sequence satisfies this scenario in the supplied selection; this does not'
+                    ' prove absence of activity'
+                ),
                 "insufficient_data": "Identity, predicate, duplicate, time uncertainty or search limits prevent a conclusive result",
             }[result["outcome"]]
         with case_lock(case):

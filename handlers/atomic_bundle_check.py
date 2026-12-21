@@ -1,7 +1,7 @@
 import argparse
 import base64
 import json
-import shutil
+from handlers.host_guard import powershell as system_powershell
 import subprocess
 import sys
 import tempfile
@@ -207,10 +207,10 @@ def check_atomic_bundle(
     if type(timeout_seconds) is not int or timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be a positive integer")
 
-    powershell = shutil.which("powershell.exe")
+    from handlers.host_guard import require_member_or_standalone
 
-    if powershell is None:
-        raise ValueError("powershell.exe was not found")
+    require_member_or_standalone("Module import verification")
+    powershell = system_powershell()
 
     lock = load_dependency_lock(lock_path)
     packages = {package["component_id"]: package for package in lock["packages"]}
@@ -262,10 +262,10 @@ def check_module_paths(
     if type(timeout_seconds) is not int or timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be a positive integer")
 
-    powershell = shutil.which("powershell.exe")
+    from handlers.host_guard import require_member_or_standalone
 
-    if powershell is None:
-        raise ValueError("powershell.exe was not found")
+    require_member_or_standalone("Module import verification")
+    powershell = system_powershell()
 
     required_ids = {"powershell_yaml", "invoke_atomic_red_team"}
 

@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from html import escape
 import json
 from reporting.dump_report import STYLE
@@ -52,7 +53,7 @@ def write_hunt_report(index, report, output):
                 report["pages"].append(name)
                 stream = (output / name).open("x", encoding="utf-8")
                 stream.write(
-                    '<!doctype html><html lang="en"><meta charset="utf-8"><title>Hunt evidence</title>'
+                    '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Hunt evidence</title>'
                     + STYLE
                     + '<body><a href="report.html">Hunt summary</a>',
                 )
@@ -112,7 +113,7 @@ def write_hunt_report(index, report, output):
             stream.close()
 
     html = (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>totenkahn hunt</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>totenkahn hunt</title>'
         + STYLE
         + "<body>"
     )

@@ -1,3 +1,4 @@
+from reporting import atomic_write
 import csv
 from datetime import datetime, timezone
 import gzip
@@ -47,7 +48,10 @@ PURPOSES = {
         "File → hash → stored original → normalization → index",
         {
             "formats": "Import eight format variants: preserve three records each and verify evidence integrity.",
-            "normalization": "Verify time, host, user, PID and commands across seven generic formats; preserve CSV/TSV empty cells versus absent JSON fields. XML has a different contract.",
+            "normalization": (
+                'Verify time, host, user, PID and commands across seven generic formats; preserve'
+                ' CSV/TSV empty cells versus absent JSON fields. XML has a different contract.'
+            ),
             "malformed": "Retain three valid records and reject exactly one malformed row; PARTIAL is expected.",
             "integrity": "Detect an altered original in a controlled copy; FAILED is expected only for that cause.",
         },
@@ -58,7 +62,10 @@ PURPOSES = {
             "decisions": "Distinguish MATCH, NO MATCH and INSUFFICIENT DATA; one event of each kind.",
             "trace": "Verify field presence, contains result, block, condition, source row and original hash.",
             "selection": "Analyze only the selected first record; expect exactly one match.",
-            "compound": "Evaluate selection AND NOT filter on two hosts: match, ordinary no-match, excluded match and missing field.",
+            "compound": (
+                'Evaluate selection AND NOT filter on two hosts: match, ordinary no-match, '
+                'excluded match and missing field.'
+            ),
         },
     ),
     "03-case": (
@@ -85,7 +92,10 @@ PURPOSES = {
             "positive": "Both explicit expectations must hold with no regression or insufficient data.",
             "negative": "A deliberately changed candidate must fail CI with exactly one regression.",
             "insufficient": "Missing data cannot satisfy a no-match expectation; CI must reject it.",
-            "hunt_to_ci": "Review a hunt result into a finding, verify the exported evidence bundle, then evaluate the explicit expectation in CI.",
+            "hunt_to_ci": (
+                'Review a hunt result into a finding, verify the exported evidence bundle, then '
+                'evaluate the explicit expectation in CI.'
+            ),
         },
     ),
 }
@@ -96,9 +106,7 @@ def read_json(path):
 
 
 def write_json(path, value):
-    Path(path).write_text(
-        json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def fixture_files(folder):
@@ -148,17 +156,34 @@ def fixture_files(folder):
     xml = (
         "<Events>"
         + "".join(
-            '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="'
+            (
+                '<Event '
+                'xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider '
+                'Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated '
+                'SystemTime="'
+            )
             + row["timestamp"]
             + '"/><EventRecordID>'
             + str(i + 1)
-            + '</EventRecordID><Channel>Security</Channel><Computer>synthetic-host</Computer></System><EventData><Data Name="NewProcessName">example.exe</Data></EventData></Event>'
+            + (
+                '</EventRecordID><Channel>Security</Channel><Computer>synthetic-host</Computer></System><EventData><Data'
+                ' Name="NewProcessName">example.exe</Data></EventData></Event>'
+            )
             for i, row in enumerate(rows)
         )
         + "</Events>"
     )
     (folder / "events.xml").write_text(xml, encoding="utf-8")
-    rule = "title: Offline acceptance marker\nlogsource:\n  product: windows\n  service: totenkahn-demo\ndetection:\n  selection:\n    CommandLine|contains: '--review'\n  condition: selection\n"
+    rule = (
+        'title: Offline acceptance marker\n'
+        'logsource:\n'
+        '  product: windows\n'
+        '  service: totenkahn-demo\n'
+        'detection:\n'
+        '  selection:\n'
+        "    CommandLine|contains: '--review'\n"
+        '  condition: selection\n'
+    )
 
     for name in ("baseline.yaml", "candidate.yaml"):
         (folder / name).write_text(rule, encoding="utf-8")
@@ -293,17 +318,13 @@ class OfflineAcceptance:
         self.sequence = 0
 
     def save(self):
-        temporary = self.output / "report.json.tmp"
-        write_json(temporary, self.report)
-        os.replace(temporary, self.output / "report.json")
+        atomic_write.write_json(self.output / "report.json", self.report)
         save_html(self.output, self.report)
 
     def cli(self, *arguments, allowed=(0,)):
         self.sequence += 1
         stem = f"{self.sequence:03d}-" + "-".join(str(x) for x in arguments[:2])
-        stdout, stderr = self.folder / (stem + ".stdout.txt"), self.folder / (
-            stem + ".stderr.txt"
-        )
+        stdout, stderr = self.folder / (stem + ".stdout.txt"), self.folder / (stem + ".stderr.txt")
         command = self.command + [str(x) for x in arguments]
 
         if arguments[0] not in {"dump", "case", "hunt", "finding", "ci"}:
@@ -356,9 +377,7 @@ class OfflineAcceptance:
             status="passed" if observed == expected else "failed",
             expected=expected,
             observed=observed,
-            evidence=[
-                Path(path).relative_to(self.output).as_posix() for path in evidence
-            ],
+            evidence=[Path(path).relative_to(self.output).as_posix() for path in evidence],
             stories=stories or [],
             explanation=explain_check(name, observed, observed == expected),
         )
@@ -394,9 +413,7 @@ class OfflineAcceptance:
             case,
             "--json",
         )
-        self.cli(
-            "case", "add", case, "--dataset", dataset, "--label", "fixture", "--json"
-        )
+        self.cli("case", "add", case, "--dataset", dataset, "--label", "fixture", "--json")
 
         return case
 
@@ -413,9 +430,7 @@ class OfflineAcceptance:
             "tsv.gz",
             "xml",
         ):
-            path = self.dataset(
-                "format-" + suffix.replace(".", "-"), "events." + suffix
-            )
+            path = self.dataset("format-" + suffix.replace(".", "-"), "events." + suffix)
             manifest = read_json(path / "manifest.json")
             verified = self.cli("dump", "verify", path, "--json")
             observations[suffix] = {
@@ -448,16 +463,12 @@ class OfflineAcceptance:
         fields = ("time_utc", "host", "user", "process_id", "command_line")
 
         for suffix in ("json", "jsonl", "csv", "tsv", "jsonl.gz", "csv.gz", "tsv.gz"):
-            connection, _ = read_index(
-                self.folder / ("format-" + suffix.replace(".", "-"))
-            )
+            connection, _ = read_index(self.folder / ("format-" + suffix.replace(".", "-")))
 
             try:
                 normalized[suffix] = [
                     {key: json.loads(r[0]).get(key) for key in fields}
-                    for r in connection.execute(
-                        "SELECT normalized FROM events ORDER BY row_id"
-                    )
+                    for r in connection.execute("SELECT normalized FROM events ORDER BY row_id")
                 ]
             finally:
                 connection.close()
@@ -470,18 +481,14 @@ class OfflineAcceptance:
                 "process_id": str(100 + i),
                 "command_line": command,
             }
-            for i, command in enumerate(
-                ("example.exe --review", "example.exe --benign", None)
-            )
+            for i, command in enumerate(("example.exe --review", "example.exe --benign", None))
         ]
         expected_normalized = {
             key: [
                 dict(
                     row,
                     command_line=(
-                        ""
-                        if key.startswith(("csv", "tsv")) and i == 2
-                        else row["command_line"]
+                        "" if key.startswith(("csv", "tsv")) and i == 2 else row["command_line"]
                     ),
                 )
                 for i, row in enumerate(expected_rows)
@@ -520,9 +527,7 @@ class OfflineAcceptance:
         changed = self.folder / "tampered-copy"
         shutil.copytree(self.folder / "format-jsonl", changed)
         manifest = read_json(changed / "manifest.json")
-        (changed / manifest["files"][0]["stored"]).write_bytes(
-            b"controlled tampering\n"
-        )
+        (changed / manifest["files"][0]["stored"]).write_bytes(b"controlled tampering\n")
         verified = self.cli("dump", "verify", changed, "--json", allowed=(2,))
         self.check(
             "integrity",
@@ -530,8 +535,7 @@ class OfflineAcceptance:
             {
                 "status": verified["status"],
                 "original_changed": any(
-                    i["reason"] == "Original missing or changed"
-                    for i in verified["issues"]
+                    i["reason"] == "Original missing or changed" for i in verified["issues"]
                 ),
             },
             self.folder / (f"{self.sequence:03d}-dump-verify.stdout.txt"),
@@ -609,9 +613,7 @@ class OfflineAcceptance:
             stories=self.sigma_stories(records),
         )
         selection = self.folder / "selection"
-        self.cli(
-            "dump", "select", dataset, "--row", "1", "--output-dir", selection, "--json"
-        )
+        self.cli("dump", "select", dataset, "--row", "1", "--output-dir", selection, "--json")
         selected = self.folder / "selected-analysis"
         self.cli(
             "dump",
@@ -680,9 +682,7 @@ class OfflineAcceptance:
 
     @staticmethod
     def event_rows(path):
-        return [
-            json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-        ]
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     @staticmethod
     def sigma_stories(records):
@@ -711,12 +711,21 @@ class OfflineAcceptance:
             )
 
             if row["status"] == "insufficient_data":
-                explanation = "The required field is missing. Field checks, dependent blocks and the condition remain UNKNOWN; the evidence decision is INSUFFICIENT DATA."
+                explanation = (
+                    'The required field is missing. Field checks, dependent blocks and the '
+                    'condition remain UNKNOWN; the evidence decision is INSUFFICIENT DATA.'
+                )
             else:
                 explanation = (
-                    "The decision follows the recorded field checks and the complete condition below. A true selection can still be excluded by NOT filter."
+                    (
+                        'The decision follows the recorded field checks and the complete '
+                        'condition below. A true selection can still be excluded by NOT filter.'
+                    )
                     if "filter" in engine["Block Results"]
-                    else "The recorded contains check feeds selection, which is the complete rule condition. Its result determines MATCH or NO MATCH."
+                    else (
+                        'The recorded contains check feeds selection, which is the complete rule '
+                        'condition. Its result determines MATCH or NO MATCH.'
+                    )
                 )
 
             if row["status"] != "insufficient_data":
@@ -759,17 +768,12 @@ class OfflineAcceptance:
         self.cli("case", "timeline", case, "--output-dir", timeline, "--json")
         rows = [
             json.loads(line)
-            for line in (timeline / "events.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
+            for line in (timeline / "events.jsonl").read_text(encoding="utf-8").splitlines()
         ]
         observed = {
             "events": len(rows),
-            "ordered": [r["time_utc"] for r in rows]
-            == sorted(r["time_utc"] for r in rows),
-            "provenance": all(
-                r.get("source", {}).get("sha256") and r.get("locator") for r in rows
-            ),
+            "ordered": [r["time_utc"] for r in rows] == sorted(r["time_utc"] for r in rows),
+            "provenance": all(r.get("source", {}).get("sha256") and r.get("locator") for r in rows),
         }
         self.check(
             "timeline",
@@ -791,11 +795,14 @@ class OfflineAcceptance:
         self.cli("case", "export", case, "--output", exported, "--json")
 
         with zipfile.ZipFile(exported) as archive:
-            good = archive.testzip() is None and any(
-                n.endswith("case.json") for n in archive.namelist()
-            )
+            from handlers.package_extract import inspect_zip, extract_files
+
+            limit = 64 * 1024**2
+            entries = inspect_zip(archive, max_entries=4096, max_unpacked_bytes=limit)
+            good = any(n.endswith("case.json") for n in archive.namelist())
             restored = self.folder / "relocated"
-            archive.extractall(restored)
+            restored.mkdir()
+            extract_files(archive, entries, restored, max_unpacked_bytes=limit)
 
         manifest = next(restored.rglob("case.json"))
         verification = self.cli("case", "verify", manifest.parent, "--json")
@@ -822,9 +829,7 @@ class OfflineAcceptance:
             "--json",
         )
         timeline = self.folder / "multi-timeline"
-        self.cli(
-            "case", "timeline", case, "--output-dir", timeline, "--json", allowed=(3,)
-        )
+        self.cli("case", "timeline", case, "--output-dir", timeline, "--json", allowed=(3,))
         rows = self.event_rows(timeline / "events.jsonl")
         filtered = self.folder / "host-timeline"
         self.cli(
@@ -862,7 +867,10 @@ class OfflineAcceptance:
         stories = [
             {
                 "title": f"{r['attachment_label']} / row {r['row_id']}",
-                "explanation": "Time order is recorded evidence, not a causal relationship. Unknown timestamps remain unknown; notes are analyst statements.",
+                "explanation": (
+                    'Time order is recorded evidence, not a causal relationship. Unknown '
+                    'timestamps remain unknown; notes are analyst statements.'
+                ),
                 "chain": [
                     f"Source SHA-256: {r['source']['sha256']}",
                     f"Locator: {r['locator']}",
@@ -909,9 +917,7 @@ class OfflineAcceptance:
             ("secondary", "secondary.jsonl"),
         ]:
             dataset = self.dataset(label, filename)
-            self.cli(
-                "case", "add", case, "--dataset", dataset, "--label", label, "--json"
-            )
+            self.cli("case", "add", case, "--dataset", dataset, "--label", label, "--json")
 
         return case
 
@@ -971,9 +977,7 @@ class OfflineAcceptance:
         )
         rows = [
             json.loads(line)
-            for line in (result / "events.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
+            for line in (result / "events.jsonl").read_text(encoding="utf-8").splitlines()
         ]
         self.check(
             "trace",
@@ -982,8 +986,7 @@ class OfflineAcceptance:
                 "results": [row["evaluation"]["result"] for row in rows],
                 "lines": [row["locator"]["line"] for row in rows],
                 "source_hashes": all(
-                    row["source"]["sha256"]
-                    == self.report["fixture_sha256"]["events.jsonl"]
+                    row["source"]["sha256"] == self.report["fixture_sha256"]["events.jsonl"]
                     for row in rows
                 ),
             },
@@ -1016,14 +1019,15 @@ class OfflineAcceptance:
             allowed=(3,),
         )
         report = read_json(result / "report.json")
-        scoped = self.cli(
-            "hunt", "scope", result, "--by", "host", "--value", "lab-b", "--json"
-        )
+        scoped = self.cli("hunt", "scope", result, "--by", "host", "--value", "lab-b", "--json")
         rows = self.event_rows(result / "events.jsonl")
         stories = [
             {
                 "title": f"Hunt result {r['result_id']}: {r['decision']}",
-                "explanation": "AND and NOT use the recorded predicates; an unknown operand is not a confirmed negative. The detailed event report contains every predicate.",
+                "explanation": (
+                    'AND and NOT use the recorded predicates; an unknown operand is not a '
+                    'confirmed negative. The detailed event report contains every predicate.'
+                ),
                 "chain": [
                     f"Source SHA-256: {r['source']['sha256']}; locator: {r['locator']}",
                     (
@@ -1068,9 +1072,7 @@ class OfflineAcceptance:
         for child in node.get("children", []):
             chain.extend(OfflineAcceptance.predicate_chain(child))
 
-        chain.append(
-            f"{node.get('operator', 'scope')}: {node['result']} (three-valued evaluation)"
-        )
+        chain.append(f"{node.get('operator', 'scope')}: {node['result']} (three-valued evaluation)")
 
         return chain
 
@@ -1284,7 +1286,10 @@ class OfflineAcceptance:
             stories=[
                 {
                     "title": "Reviewed hunt evidence becomes a repeatable expectation",
-                    "explanation": "The fixture analyst explicitly supplied MATCH. A hunt match alone does not create an expectation or prove malicious activity.",
+                    "explanation": (
+                        'The fixture analyst explicitly supplied MATCH. A hunt match alone does '
+                        'not create an expectation or prove malicious activity.'
+                    ),
                     "chain": [
                         "Hunt result 1 → original fixture row 1",
                         "Analyst review → finding reviewed-hunt → expected MATCH",
@@ -1308,9 +1313,7 @@ class OfflineAcceptance:
                 {
                     "id": identity,
                     "name": title,
-                    "status": (
-                        "not_run" if number in self.selected_stages else "not_requested"
-                    ),
+                    "status": ("not_run" if number in self.selected_stages else "not_requested"),
                     "chain": PURPOSES[identity][0],
                     "input_scenario": INPUTS[identity],
                     "not_tested": LIMITS[identity],
@@ -1351,31 +1354,26 @@ class OfflineAcceptance:
             try:
                 execute()
                 stage["status"] = (
-                    "passed"
-                    if all(c["status"] == "passed" for c in stage["checks"])
-                    else "failed"
+                    "passed" if all(c["status"] == "passed" for c in stage["checks"]) else "failed"
                 )
             except KeyboardInterrupt:
                 stage.update(status="interrupted", reason="User interrupted acceptance")
                 self.report["status"] = "interrupted"
-                write_json(self.folder / "report.json", stage)
+                atomic_write.write_json(self.folder / "report.json", stage)
                 self.save()
 
                 raise
             except Exception as exc:
-                stage.update(
-                    status="error", reason=str(exc), error_type=type(exc).__name__
-                )
+                if getattr(exc, "report_target", None):
+                    raise
+                stage.update(status="error", reason=str(exc), error_type=type(exc).__name__)
 
-            write_json(self.folder / "report.json", stage)
+            atomic_write.write_json(self.folder / "report.json", stage)
             self.save()
 
         self.report["status"] = (
             "passed"
-            if all(
-                s["status"] in ("passed", "not_requested")
-                for s in self.report["stages"]
-            )
+            if all(s["status"] in ("passed", "not_requested") for s in self.report["stages"])
             else "failed"
         )
         self.save()
@@ -1470,9 +1468,7 @@ def dispatch(project, argv):
 
     if args.mode == "capacity":
         if args.stage or args.events is not None or args.max_peak_mib is not None:
-            parser.error(
-                "capacity uses --sizes, not --stage, --events or --max-peak-mib"
-            )
+            parser.error("capacity uses --sizes, not --stage, --events or --max-peak-mib")
         from handlers.capacity_acceptance import run_capacity
         from handlers.cli_result import status_code
 
@@ -1511,9 +1507,7 @@ def dispatch(project, argv):
 
     if args.mode == "scenarios":
         if args.stage or args.events is not None or args.max_peak_mib is not None:
-            parser.error(
-                "scenarios does not accept --stage, --events or --max-peak-mib"
-            )
+            parser.error("scenarios does not accept --stage, --events or --max-peak-mib")
         from handlers.scenario_acceptance import run_scenario_acceptance
 
         report = run_scenario_acceptance(project, output)
@@ -1547,9 +1541,7 @@ def dispatch(project, argv):
 
     if args.mode == "multihost":
         if args.stage or args.events is not None or args.max_peak_mib is not None:
-            parser.error(
-                "multihost does not accept --stage, --events or --max-peak-mib"
-            )
+            parser.error("multihost does not accept --stage, --events or --max-peak-mib")
 
         from handlers.multihost_acceptance import run_multihost
 
@@ -1576,9 +1568,7 @@ def dispatch(project, argv):
                 project,
                 output,
                 events=args.events if args.events is not None else 5000,
-                max_peak_mib=(
-                    args.max_peak_mib if args.max_peak_mib is not None else 256
-                ),
+                max_peak_mib=(args.max_peak_mib if args.max_peak_mib is not None else 256),
             )
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
@@ -1597,9 +1587,7 @@ def dispatch(project, argv):
         )
 
         return (
-            0
-            if report["status"] == "passed"
-            else 130 if report["status"] == "interrupted" else 1
+            0 if report["status"] == "passed" else 130 if report["status"] == "interrupted" else 1
         )
 
     if args.events is not None or args.max_peak_mib is not None:

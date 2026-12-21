@@ -15,11 +15,20 @@ class JsonStream:
     def __init__(self, stream):
         self.stream = stream
         self.buffer = ""
+        self.position = 0
         self.offset = 0
         self.eof = False
 
     def more(self):
-        chunk = self.stream.read(65536)
+        if self.position:
+            self.buffer = self.buffer[self.position :]
+            self.position = 0
+        if len(self.buffer) > MAX_RECORD:
+            raise ValueError("JSON record exceeds 16 MiB character limit")
+        chunk = self.stream.read(
+            min(MAX_RECORD + 65536 - len(self.buffer), max(65536, len(self.buffer)))
+        )
+
         self.buffer += chunk
         self.eof = not chunk
 
@@ -28,15 +37,17 @@ class JsonStream:
 
     def take(self, count):
         self.offset += count
-        self.buffer = self.buffer[count:]
+        self.position += count
 
     def peek(self):
         while True:
-            count = len(self.buffer) - len(self.buffer.lstrip())
-            self.take(count)
-
-            if self.buffer or self.eof:
-                return self.buffer[:1]
+            while self.position < len(self.buffer):
+                token = self.buffer[self.position]
+                if not token.isspace():
+                    return token
+                self.take(1)
+            if self.eof:
+                return ""
 
             self.more()
 
@@ -52,21 +63,23 @@ class JsonStream:
 
         while True:
             try:
-                value, end = DECODER.raw_decode(self.buffer)
+                value, end = DECODER.raw_decode(self.buffer, self.position)
 
                 if end == len(self.buffer) and (not self.eof):
                     self.more()
                     continue
 
-                raw = self.buffer[:end]
+                raw = self.buffer[self.position : end]
 
                 if len(raw) > MAX_RECORD:
                     raise ValueError("JSON record exceeds 16 MiB character limit")
 
-                self.take(end)
+                self.take(len(raw))
 
                 return (value, raw, start)
             except json.JSONDecodeError:
+                if len(self.buffer) - self.position > MAX_RECORD:
+                    raise ValueError("JSON record exceeds 16 MiB character limit")
                 if self.eof:
                     raise ValueError(f"Invalid JSON at character {start}")
 
@@ -214,7 +227,9 @@ def xml_record(event):
                 if name in fields:
                     previous = fields[name]
                     fields[name] = (
-                        [*previous, value] if isinstance(previous, list) else [previous, value]
+                        [*previous, value]
+                        if isinstance(previous, list)
+                        else [previous, value]
                     )
                 else:
                     fields[name] = value
@@ -293,6 +308,8 @@ def bounded_xml_records(original):
 
     for action, element in ET.iterparse(reader, events=("start", "end")):
         if action == "start":
+            if len(stack) >= 128:
+                raise ValueError("XML nesting exceeds 128 levels")
             stack.append(element)
             continue
 
@@ -305,7 +322,11 @@ def bounded_xml_records(original):
                 if len(raw) > MAX_RECORD:
                     raise ValueError("XML event exceeds 16 MiB character limit")
 
-                yield {"record": xml_record(element), "raw": raw, "locator": {"event": number}}
+                yield {
+                    "record": xml_record(element),
+                    "raw": raw,
+                    "locator": {"event": number},
+                }
             except ValueError as exc:
                 yield {"error": str(exc), "locator": {"event": number}}
 

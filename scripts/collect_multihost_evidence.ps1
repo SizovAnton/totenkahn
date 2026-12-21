@@ -23,7 +23,6 @@ catch {
     if (-not $log.IsEnabled) { throw 'Security channel is disabled' }
 }
 
-$folder = New-Item -ItemType Directory -Path $OutputDirectory -ErrorAction Stop
 $runId = [Guid]::NewGuid().ToString('N')
 $start = (Get-Date).ToUniversalTime().AddSeconds(-1)
 $positive = "TOTENKAHN_STAGE2_${Label}_${runId}_POSITIVE"
@@ -37,13 +36,20 @@ $end = (Get-Date).ToUniversalTime()
 $startText = $start.ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
 $endText = $end.ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
 $query = "*[System[(EventID=$eventId) and TimeCreated[@SystemTime >= '$startText' and @SystemTime <= '$endText']]]"
-$events = @(Get-WinEvent -LogName $channel -FilterXPath $query -ErrorAction Stop)
+try {
+    $events = @(Get-WinEvent -LogName $channel -FilterXPath $query -ErrorAction Stop)
+} catch {
+    if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
+    throw "No $channel event $eventId in the marker interval. Check process creation auditing and CommandLine collection before retrying."
+}
 if ($events.Count -eq 0) { throw 'No process events were collected. Do not claim successful live acceptance.' }
 $computers = @($events | Select-Object -ExpandProperty MachineName -Unique)
 if ($computers.Count -ne 1 -or [string]::IsNullOrWhiteSpace($computers[0])) {
     throw 'Unexpected host identity in the local export; retain and inspect diagnostics.'
 }
 $utf8 = New-Object Text.UTF8Encoding($false)
+$folder = New-Item -ItemType Directory -Path "$OutputDirectory.partial-$runId" -ErrorAction Stop
+Write-Host "Pending evidence (retained on failure): $($folder.FullName)"
 $xmlPath = Join-Path $folder.FullName ($Label + '.xml')
 $writer = New-Object IO.StreamWriter($xmlPath, $false, $utf8)
 $positiveSeen = $false
@@ -98,8 +104,13 @@ $result = @{
     scope = 'Local process telemetry export, not an EDR alert or a remote execution test'
 }
 [IO.File]::WriteAllText((Join-Path $folder.FullName 'collection.json'), ($result | ConvertTo-Json -Depth 12), $utf8)
-Write-Host "Evidence: $xmlPath"
-Write-Host "Metadata: $(Join-Path $folder.FullName 'collection.json')"
+if ($positiveSeen -and $negativeSeen) {
+    $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+    [IO.Directory]::Move($folder.FullName, $destination)
+    Write-Host "Evidence and collection.json: $destination"
+} else {
+    Write-Warning "Missing marker in $channel event $eventId. Check CommandLine availability. Partial evidence retained."
+}
 Write-Host "Positive marker observed: $positiveSeen; negative marker observed: $negativeSeen"
 Write-Host 'No audit, antivirus, execution-policy or clock configuration was changed.'
 if (-not $positiveSeen -or -not $negativeSeen) { exit 3 }

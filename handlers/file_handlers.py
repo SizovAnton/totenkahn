@@ -165,7 +165,30 @@ def load_xml_file(path: str):
     return root
 
 
+def read_rule_bytes(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(2097153)
+    if len(raw) > 2097152:
+        raise RuleValidationError("Rule exceeds 2 MiB", location="yaml")
+    return raw
+
+
 class UniqueRuleLoader(yaml.SafeLoader):
+    depth = 0
+    nodes = 0
+
+    def compose_node(self, parent, index):
+        self.nodes += 1
+        if self.depth >= 64 or self.nodes > 100000:
+            raise RuleValidationError("Rule YAML complexity limit exceeded", location="yaml")
+        if self.check_event(yaml.AliasEvent):
+            raise RuleValidationError("Rule YAML aliases are unsupported", location="yaml")
+        self.depth += 1
+        try:
+            return super().compose_node(parent, index)
+        finally:
+            self.depth -= 1
+
     def construct_mapping(self, node, deep=False):
         seen = set()
         for key_node, _ in node.value:
@@ -188,7 +211,7 @@ class UniqueRuleLoader(yaml.SafeLoader):
 
 
 def load_sigma_rule(yaml_file, *, with_snapshot=False):
-    rule_bytes = Path(yaml_file).read_bytes()
+    rule_bytes = read_rule_bytes(yaml_file)
     try:
         rule_text = rule_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:

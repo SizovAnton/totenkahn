@@ -1,4 +1,5 @@
 import json
+from handlers import file_operations as files
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import sys
 import tempfile
 from uuid import uuid4
 
+from handlers.access import principal
 from handlers.component_inventory import utc_now, reject_duplicate_keys, reject_json_constant
 from handlers.installation import plain_path, local_path, installation_lock
 from handlers.release_manifest import MANIFEST_NAME, describe_file, verify_release
@@ -41,7 +43,8 @@ def atomic_json(path, value):
             stream.flush()
             os.fsync(stream.fileno())
 
-        os.replace(temporary, path)
+        files.replace_file(temporary, path)
+        temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -119,7 +122,7 @@ def stage(root, release, expected):
         shutil.copytree(release, temporary, symlinks=True)
         inspect_release(temporary, expected)
         inspect_release(release, expected)
-        os.replace(temporary, destination)
+        files.publish_directory(temporary, destination, files.identity(temporary))
 
     return {"status": "passed", "release_id": expected, "release_directory": str(destination), "active_changed": False}
 
@@ -271,7 +274,7 @@ def promote(root, release_id=None, *, reviewer, reason, approved=False, rollback
         state["history"].append({
             "action": "rollback" if rollback else "activate", "release_id": target,
             "previous": state["previous"], "reviewer": reviewer, "reason": reason,
-            "at": utc_now(), "acceptance": record,
+            "at": utc_now(), "actor": principal(), "acceptance": record,
         })
         atomic_json(root / "state.json", state)
 

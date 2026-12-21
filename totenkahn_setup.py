@@ -1,5 +1,5 @@
 from handlers.cli_help import HelpfulParser
-from displaying.results import emit_result, interactive
+from displaying.results import emit_result
 import json
 import os
 import subprocess
@@ -351,6 +351,11 @@ def main(argv=None) -> int:
         subparser.add_argument("--output", type=Path)
 
     args = parser.parse_args(argv)
+    from handlers.access import current
+
+    current().require("reports" if args.command == "doctor" else "admin")
+    if args.output:
+        current().require("export", write=True)
 
     if args.command in {"install", "uninstall"}:
         return run_setup_command(args)

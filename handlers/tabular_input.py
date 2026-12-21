@@ -26,7 +26,7 @@ def options(encoding="utf-8-sig", delimiter=None, null_value=None, max_expanded_
     }
 
 
-def unpack_gzip(source, target, max_bytes, progress=None):
+def unpack_gzip(source, target, max_bytes, progress=None, workload=None):
     size = 0
     checksum = sha256()
 
@@ -39,6 +39,8 @@ def unpack_gzip(source, target, max_bytes, progress=None):
                     "Expanded gzip exceeds configured limit; retained partial file is not indexed",
                 )
 
+            if workload:
+                workload.check(force=size % (8 * 1024 * 1024) == 0)
             outgoing.write(chunk)
             checksum.update(chunk)
 

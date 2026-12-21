@@ -3,7 +3,16 @@ from pathlib import Path
 import re
 from handlers.component_inventory import utc_now
 from handlers.dump_readers import DECODER
-from handlers.evidence import canonical, digest, file_hash, parse_time, read_index
+from handlers.workload import monitored_query
+from handlers.resource_budget import ResourceLimitError
+from handlers.evidence import (
+    canonical,
+    digest,
+    file_hash,
+    parse_time,
+    read_index,
+    verify_dataset,
+)
 
 FILTER_KEYS = {
     "host",
@@ -138,15 +147,21 @@ def matches_fields(event, filters):
     return True
 
 
-def checked_index(dataset):
+def checked_index(dataset, workload=None):
     dataset = Path(dataset).resolve()
     connection, manifest = read_index(dataset)
 
     try:
-        if file_hash(dataset / "index.sqlite") != manifest["index_sha256"]:
+        if file_hash(dataset / "index.sqlite", workload) != manifest["index_sha256"]:
             raise ValueError(
                 "Dataset index changed; import again from trusted originals"
             )
+        if manifest["status"] in {"passed", "passed_with_warnings"}:
+            verified = verify_dataset(dataset, workload)
+            if verified["status"] != "passed":
+                raise ValueError(
+                    "Dataset integrity failed: " + canonical(verified["issues"])
+                )
     except BaseException:
         connection.close()
 
@@ -155,7 +170,7 @@ def checked_index(dataset):
     return (connection, manifest)
 
 
-def query_rows(connection, manifest, filters):
+def query_rows(connection, manifest, filters, columns=None):
     clauses, parameters = ([], [])
 
     for key, column in [
@@ -193,27 +208,23 @@ def query_rows(connection, manifest, filters):
         clauses.append("file_id IN (" + ",".join(("?" for _ in ids)) + ")")
         parameters.extend(ids)
 
-    sql = "SELECT row_id,event_id,file_id,ordinal,normalized,raw,locator,mapping,warnings FROM events"
+    sql = "SELECT row_id,event_id,file_id,ordinal,normalized FROM events"
 
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
 
     sql += " ORDER BY row_id"
 
-    for row in connection.execute(sql, parameters):
-        if not filters.get("fields") and "provider" not in filters:
-            yield row
-            continue
-        event = json.loads(row[4])
+    rows = connection.execute(sql, parameters)
+    if not filters.get("fields") and "provider" not in filters:
+        yield from rows
+        return
+    from handlers.columns import Columns
 
-        if "provider" in filters and event.get("provider") != filters["provider"]:
-            continue
-
-        if matches_fields(event, filters):
-            yield row
+    yield from (columns or Columns()).filter_rows(rows, filters, matches_fields)
 
 
-def source_check(dataset, source):
+def source_check(dataset, source, workload=None):
     stored = source.get("stored")
 
     if not isinstance(stored, str) or "sha256" not in source:
@@ -224,35 +235,37 @@ def source_check(dataset, source):
     if path.is_symlink() or not path.resolve().is_relative_to(dataset):
         raise ValueError("Unsafe original source path")
 
-    if not path.is_file() or file_hash(path) != source["sha256"]:
+    if not path.is_file() or file_hash(path, workload) != source["sha256"]:
         raise ValueError("Selected original is missing or changed: " + source["name"])
 
 
-def create_selection(dataset, output, filters):
+def create_selection(dataset, output, filters, columns=None):
     dataset, output = (Path(dataset).resolve(), Path(output).resolve())
     filters = validate_filters(filters)
-    connection, manifest = checked_index(dataset)
-    manifest_hash = file_hash(dataset / "manifest.json")
-
-    try:
-        output.mkdir(parents=True, exist_ok=False)
-    except BaseException:
-        connection.close()
-
-        raise
-
-    sources = {source["file_id"]: source for source in manifest["files"]}
+    workload = columns.workload if columns else None
+    if workload:
+        workload.bind(output)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    connection = None
+    manifest = {}
     selected_sources = {}
     count = 0
     found_rows = set()
 
     try:
-        with (output / "members.jsonl").open("x", encoding="utf-8") as stream:
-            for row in query_rows(connection, manifest, filters):
+        connection, manifest = checked_index(dataset, workload)
+        manifest_hash = file_hash(dataset / "manifest.json", workload)
+        sources = {source["file_id"]: source for source in manifest["files"]}
+        with monitored_query(connection, workload), (output / "members.jsonl").open(
+            "x", encoding="utf-8"
+        ) as stream:
+            for row in query_rows(connection, manifest, filters, columns):
+                if workload:
+                    workload.check()
                 source = sources[row[2]]
 
                 if row[2] not in selected_sources:
-                    source_check(dataset, source)
+                    source_check(dataset, source, workload)
                     selected_sources[row[2]] = source
 
                 member = {
@@ -273,14 +286,16 @@ def create_selection(dataset, output, filters):
                 "Some explicit row IDs were absent or excluded by other filters"
             )
 
-        if (file_hash(dataset / "manifest.json") != manifest_hash) or (
-            file_hash(dataset / "index.sqlite") != manifest["index_sha256"]
+        if (file_hash(dataset / "manifest.json", workload) != manifest_hash) or (
+            file_hash(dataset / "index.sqlite", workload) != manifest["index_sha256"]
         ):
             raise ValueError("Dataset changed during selection")
 
         for source in selected_sources.values():
-            source_check(dataset, source)
+            source_check(dataset, source, workload)
 
+        if workload:
+            workload.check(force=True)
         result = {
             "schema_version": 1,
             "status": "passed" if count else "needs_verification",
@@ -293,7 +308,7 @@ def create_selection(dataset, output, filters):
             "filters": filters,
             "count": count,
             "sources": selected_sources,
-            "members_sha256": file_hash(output / "members.jsonl"),
+            "members_sha256": file_hash(output / "members.jsonl", workload),
             "scope": "Explicit saved evidence selection; not an expectation or detection verdict",
         }
         result["selection_contract_sha256"] = digest(canonical(result))
@@ -303,11 +318,29 @@ def create_selection(dataset, output, filters):
         )
 
         return result
+    except (ResourceLimitError, KeyboardInterrupt) as exc:
+        incomplete = {
+            "status": (
+                "interrupted"
+                if isinstance(exc, KeyboardInterrupt)
+                else "needs_verification"
+            ),
+            "coverage": "incomplete",
+            "reason": str(exc) or "Selection interrupted",
+            "count": count,
+            "dataset_id": manifest.get("dataset_id"),
+            "resources": workload.summary() if workload else None,
+        }
+        (output / "incomplete.json").write_text(
+            json.dumps(incomplete, indent=2), encoding="utf-8"
+        )
+        raise
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
-def load_selection(dataset, selection):
+def load_selection(dataset, selection, workload=None):
     dataset, selection = (Path(dataset).resolve(), Path(selection).resolve())
     saved = DECODER.decode((selection / "selection.json").read_text(encoding="utf-8"))
     contract_hash = saved.get("selection_contract_sha256")
@@ -323,17 +356,20 @@ def load_selection(dataset, selection):
         raise ValueError("Selection is incomplete or uses an unsupported schema")
 
     if (not (selection / "members.jsonl").is_file()) or (
-        file_hash(selection / "members.jsonl") != saved["members_sha256"]
+        file_hash(selection / "members.jsonl", workload) != saved["members_sha256"]
     ):
         raise ValueError("Selection membership changed")
 
-    connection, manifest = checked_index(dataset)
+    connection, manifest = checked_index(dataset, workload)
 
     try:
         if (
             (manifest["dataset_id"] != saved["dataset_id"])
             or (manifest["index_sha256"] != saved["index_sha256"])
-            or (file_hash(dataset / "manifest.json") != saved["manifest_sha256"])
+            or (
+                file_hash(dataset / "manifest.json", workload)
+                != saved["manifest_sha256"]
+            )
         ):
             raise ValueError("Selection does not match this dataset snapshot")
 
@@ -343,7 +379,7 @@ def load_selection(dataset, selection):
             if source != current_sources.get(key):
                 raise ValueError("Selection source metadata disagrees with the dataset")
 
-            source_check(dataset, source)
+            source_check(dataset, source, workload)
 
         return saved
     finally:

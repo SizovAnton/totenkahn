@@ -1,6 +1,6 @@
 # Single-event rule validation contract
 
-Contract ID: `totenkahn-rule-v1`. This is the stage-3 local Sigma subset, not a claim of full Sigma compatibility or equivalence to a SIEM backend. Stage 4 covers cross-event scenarios; stage 5 covers actual SIEM/EDR alerts. Development remains on `develop/v1.0`, version 0.1.1 development.
+Contract ID: `totenkahn-rule-v1`. This is the stage-3 local Sigma subset, not a claim of full Sigma compatibility or equivalence to a SIEM backend. Stage 4 covers cross-event scenarios; stage 5 covers actual SIEM/EDR alerts. The [1.0.0 candidate](RELEASE_NOTES_v1.0.0.md) retains this contract ID.
 
 ## Inspect before execution
 

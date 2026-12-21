@@ -2,8 +2,6 @@ from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result, interactive
 from displaying.preflight import emit_preflight
 from contextlib import redirect_stdout
-import argparse
-import json
 import os
 from pathlib import Path
 import sys
@@ -163,6 +161,9 @@ def dispatch(project, argv):
         argv.insert(index + 2, number)
 
     args = parser.parse_args(argv[1:])
+    from handlers.access import current
+
+    current().require("reports" if command in ("doctor", "reports") else "admin")
 
     with redirect_stdout(
         sys.stderr if args.json or not interactive(sys.stdout) else sys.stdout

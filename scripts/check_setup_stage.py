@@ -33,6 +33,15 @@ from check_preflight_display import PreflightDisplayTests
 from check_offline_acceptance import OfflineAcceptanceTests
 from check_operations import OperationsTests
 from check_capacity import CapacityTests
+from check_columns import ColumnTests
+from check_workload import WorkloadTests
+from check_fleet import FleetTests
+from check_access import AccessTests
+from check_campaign import CampaignTests
+from check_observations import ObservationTests
+from check_manual_console import ManualConsoleTests
+from check_fix02 import TransportTests, SourceTests
+from check_security import SecurityTests
 from check_atomic_lifecycle import AtomicLifecycleTests
 from check_telemetry import TelemetryTests
 from check_stability import StabilityTests
@@ -361,6 +370,16 @@ def main():
                         OfflineAcceptanceTests,
                         OperationsTests,
                         CapacityTests,
+                        ColumnTests,
+                        WorkloadTests,
+                        FleetTests,
+                        AccessTests,
+                        CampaignTests,
+                        ObservationTests,
+                        ManualConsoleTests,
+                        TransportTests,
+                        SourceTests,
+                        SecurityTests,
                         CITests,
                         DeliveryTests,
                         RuleRevisionTests,

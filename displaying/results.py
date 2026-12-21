@@ -140,8 +140,16 @@ def value_text(value, key="", limit=600):
 
 
 def render_result(payload, title, console, *, full=False, legend=True):
+    from displaying.fleet_view import heading as fleet_heading, snapshot
+
+    if not full and isinstance(payload, dict):
+        view = snapshot(title, payload, console.width)
+        if view is not None:
+            console.print(view)
+            console.print(Text("Use --json for full details.", style="dim"))
+            return
     status = payload.get("status") if isinstance(payload, dict) else None
-    heading = Text(clean(title), style="bold cyan")
+    heading = fleet_heading(title)
 
     if status is not None:
         heading.append("  |  ")
@@ -186,6 +194,12 @@ def render_result(payload, title, console, *, full=False, legend=True):
                 else [(str(i + 1), item) for i, item in enumerate(value)]
             )
 
+            if key in ("hosts", "event_types") and isinstance(value, list) and all(
+                isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], int)
+                for pair in value
+            ):
+                entries = [(clean(str(name)) if name is not None else "unknown", count)
+                           for name, count in value]
             for child_key, child in entries[:entry_limit]:
                 node(branch, str(child_key), child, depth + 1)
 

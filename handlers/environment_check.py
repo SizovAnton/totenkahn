@@ -1,6 +1,6 @@
 import base64
 import json
-import shutil
+from handlers.host_guard import powershell as system_powershell
 import subprocess
 import sys
 import os
@@ -353,7 +353,10 @@ def check_environment(project_dir: Path, config: dict, *, mode: str) -> dict:
         checks.append(make_check("channels.configuration", "failed", str(exc)))
         channels = None
 
-    powershell = shutil.which("powershell.exe")
+    try:
+        powershell = system_powershell()
+    except OSError:
+        powershell = None
 
     if powershell is None:
         checks.append(make_check("powershell", "failed", "powershell.exe was not found"))

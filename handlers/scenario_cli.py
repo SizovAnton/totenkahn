@@ -33,6 +33,9 @@ def dispatch(arguments):
     run.add_argument("--output-dir", type=Path, help="New separate report directory")
     run.add_argument("--json", action="store_true")
     args = parser.parse_args(arguments[1:])
+    from handlers.access import local
+
+    local("scenario", args)
     if args.action == "inspect":
         definition = validate_scenario(
             DECODER.decode(args.spec.read_text(encoding="utf-8-sig"))

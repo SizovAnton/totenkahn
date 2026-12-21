@@ -1,4 +1,6 @@
 """Evaluate candidate rule data against an immutable baseline evidence contract."""
+
+from reporting.security import STATIC_POLICY
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -75,7 +77,8 @@ def blob(repo, oid):
 def read_json(path):
     return json.loads(
         path.read_text(encoding="utf-8-sig"),
-        object_pairs_hook=reject_duplicate_keys, parse_constant=reject_json_constant,
+        object_pairs_hook=reject_duplicate_keys,
+        parse_constant=reject_json_constant,
     )
 
 
@@ -129,14 +132,33 @@ def field_readiness(snapshot, suite_path, rules):
                     continue
                 for name, expected in rule["logsource"].items():
                     if name != "definition" and event.get("source", {}).get(name) is None:
-                        issues.append({"rule": label, "case": case["case_id"], "record_id": event["record_id"],
-                                       "field": "logsource." + name, "reason": "Source identity is unknown for the requested rule"})
+                        issues.append(
+                            {
+                                "rule": label,
+                                "case": case["case_id"],
+                                "record_id": event["record_id"],
+                                "field": "logsource." + name,
+                                "reason": "Source identity is unknown for the requested rule",
+                            }
+                        )
                 for name, checks in requirements.items():
                     values = event if name == "EventID" else event["data_fields"]
                     key = "event_id" if name == "EventID" else name
-                    if any(not value_supported(values.get(key), check["expected"], check["modifiers"], key in values) for check in checks):
-                        issues.append({"rule": label, "case": case["case_id"], "record_id": event["record_id"], "field": name,
-                                       "reason": "Missing or unsupported field for the requested comparison"})
+                    if any(
+                        not value_supported(
+                            values.get(key), check["expected"], check["modifiers"], key in values
+                        )
+                        for check in checks
+                    ):
+                        issues.append(
+                            {
+                                "rule": label,
+                                "case": case["case_id"],
+                                "record_id": event["record_id"],
+                                "field": name,
+                                "reason": "Missing or unsupported field for the requested comparison",
+                            }
+                        )
     return issues
 
 
@@ -144,11 +166,16 @@ def evaluate_revisions(repo, baseline, candidate, contract, output):
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = {
-        "schema_version": 1, "status": "error", "decision": "not_evaluated",
+        "schema_version": 1,
+        "status": "error",
+        "decision": "not_evaluated",
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "scope": "versioned_rule_on_frozen_baseline_evidence",
         "atomic_tests_executed": 0,
-        "limitations": ["No endpoint actions or Elastic access", "Candidate code and candidate expectations are not executed or adopted"],
+        "limitations": [
+            "No endpoint actions or Elastic access",
+            "Candidate code and candidate expectations are not executed or adopted",
+        ],
     }
     try:
         repo = Path(repo).resolve()
@@ -176,7 +203,10 @@ def evaluate_revisions(repo, baseline, candidate, contract, output):
             target.write_bytes(payload)
             hashes[relative] = {"git_blob": oid, "sha256": sha256(payload).hexdigest()}
         definition = read_json(snapshot / PurePosixPath(contract).name)
-        if set(definition) != {"schema_version", "rule", "suite", "mapping", "gates"} or definition["schema_version"] != 1:
+        if (
+            set(definition) != {"schema_version", "rule", "suite", "mapping", "gates"}
+            or definition["schema_version"] != 1
+        ):
             raise ValueError("Invalid versioned rule contract")
         for key in ("rule", "suite", "mapping"):
             relative_path(definition[key])
@@ -189,75 +219,157 @@ def evaluate_revisions(repo, baseline, candidate, contract, output):
         validate_suite(snapshot, snapshot / definition["suite"])
         mapping = read_json(snapshot / definition["mapping"])
         from handlers.dump_analysis import load_mapping
+
         load_mapping(snapshot / definition["mapping"])
         engine = Path(__file__).resolve().parents[1]
         engine_files = {}
         for directory in ("handlers", "reporting", "rule_condition"):
             for file in sorted((engine / directory).glob("*.py")):
-                engine_files[file.relative_to(engine).as_posix()] = sha256(file.read_bytes()).hexdigest()
+                engine_files[file.relative_to(engine).as_posix()] = sha256(
+                    file.read_bytes()
+                ).hexdigest()
         report.update(
-            inputs=hashes, candidate_rule={"path": rule_name, "git_blob": candidate_entries[rule_name], "sha256": sha256(candidate_bytes).hexdigest()},
+            inputs=hashes,
+            candidate_rule={
+                "path": rule_name,
+                "git_blob": candidate_entries[rule_name],
+                "sha256": sha256(candidate_bytes).hexdigest(),
+            },
             engine_files_sha256=engine_files,
             runtime={"python": sys.version, "PyYAML": version("PyYAML"), "rich": version("rich")},
             baseline_policy="Suite, mapping and gates are read only from the baseline commit",
             mapping=mapping,
         )
         config = {
-            "schema_version": 1, "gates": definition["gates"],
-            "jobs": [{"id": "versioned-rule", "suite": "baseline-inputs/" + definition["suite"],
-                      "baseline": "baseline-inputs/" + definition["rule"], "candidate": "candidate.yaml"}],
+            "schema_version": 1,
+            "gates": definition["gates"],
+            "jobs": [
+                {
+                    "id": "versioned-rule",
+                    "suite": "baseline-inputs/" + definition["suite"],
+                    "baseline": "baseline-inputs/" + definition["rule"],
+                    "candidate": "candidate.yaml",
+                }
+            ],
         }
         (output / "pipeline.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
         result = run_ci(output / "pipeline.json", output / "evaluation")
         jobs = result["jobs"]
         counts = jobs[0].get("counts", {})
-        baseline_ok = bool(jobs[0].get("cases")) and all(c["baseline"]["status"] == "met" for c in jobs[0].get("cases", []))
+        baseline_ok = bool(jobs[0].get("cases")) and all(
+            c["baseline"]["status"] == "met" for c in jobs[0].get("cases", [])
+        )
         issues = []
         if result["status"] != "error":
-            issues = field_readiness(snapshot, snapshot / definition["suite"],
-                                     {"baseline": snapshot / definition["rule"], "candidate": output / "candidate.yaml"})
+            issues = field_readiness(
+                snapshot,
+                snapshot / definition["suite"],
+                {"baseline": snapshot / definition["rule"], "candidate": output / "candidate.yaml"},
+            )
         report["field_issues"] = issues
         report["evaluation_provisional"] = bool(issues)
         if issues:
-            report.update(status="needs_verification", decision="insufficient_evidence", reason="Rule fields cannot be fully evaluated; raw comparison is provisional")
+            report.update(
+                status="needs_verification",
+                decision="insufficient_evidence",
+                reason="Rule fields cannot be fully evaluated; raw comparison is provisional",
+            )
         elif not baseline_ok and result["status"] != "error":
-            report.update(status="needs_verification", decision="baseline_not_accepted", reason="The baseline must satisfy every reviewed control")
+            report.update(
+                status="needs_verification",
+                decision="baseline_not_accepted",
+                reason="The baseline must satisfy every reviewed control",
+            )
         elif counts.get("insufficient", 0):
-            report.update(status="needs_verification", decision="insufficient_evidence", reason="At least one rule comparison lacks sufficient evidence")
+            report.update(
+                status="needs_verification",
+                decision="insufficient_evidence",
+                reason="At least one rule comparison lacks sufficient evidence",
+            )
         else:
-            report.update(status=result["status"], decision={"passed": "candidate_accepted", "failed": "candidate_rejected"}.get(result["status"], "execution_error"))
-        report.update(counts=counts, evaluation="evaluation/report.json", evaluation_sha256=sha256((output / "evaluation/report.json").read_bytes()).hexdigest())
+            report.update(
+                status=result["status"],
+                decision={"passed": "candidate_accepted", "failed": "candidate_rejected"}.get(
+                    result["status"], "execution_error"
+                ),
+            )
+        report.update(
+            counts=counts,
+            evaluation="evaluation/report.json",
+            evaluation_sha256=sha256((output / "evaluation/report.json").read_bytes()).hexdigest(),
+        )
         if report["status"] == "passed":
             bundle = output / "live-bundle"
             bundle.mkdir()
-            files = {"baseline.yaml": (snapshot / definition["rule"]).read_bytes(), "candidate.yaml": candidate_bytes,
-                     "mapping.json": (snapshot / definition["mapping"]).read_bytes()}
+            files = {
+                "baseline.yaml": (snapshot / definition["rule"]).read_bytes(),
+                "candidate.yaml": candidate_bytes,
+                "mapping.json": (snapshot / definition["mapping"]).read_bytes(),
+            }
             for name, content in files.items():
                 (bundle / name).write_bytes(content)
-            manifest = {"schema_version": 1, "baseline_commit": baseline, "candidate_commit": candidate,
-                        "contract": contract, "contract_sha256": hashes[PurePosixPath(contract).name]["sha256"],
-                        "files": {name: sha256(content).hexdigest() for name, content in files.items()},
-                        "offline_gate": "passed", "scope": "two_controlled_process_markers_not_general_detection_coverage"}
+            manifest = {
+                "schema_version": 1,
+                "baseline_commit": baseline,
+                "candidate_commit": candidate,
+                "contract": contract,
+                "contract_sha256": hashes[PurePosixPath(contract).name]["sha256"],
+                "files": {name: sha256(content).hexdigest() for name, content in files.items()},
+                "offline_gate": "passed",
+                "scope": "two_controlled_process_markers_not_general_detection_coverage",
+            }
             (bundle / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
-        report.update(status="error", decision="execution_error", reason=str(exc), error_type=type(exc).__name__)
-    (output / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        report.update(
+            status="error",
+            decision="execution_error",
+            reason=str(exc),
+            error_type=type(exc).__name__,
+        )
+    (output / "report.json").write_text(
+        json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     (output / "index.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Rule revision gate</title><h1>Rule revision gate</h1><pre>'
+        '<!doctype html><meta charset="utf-8">'
+        + STATIC_POLICY
+        + '<title>Rule revision gate</title><h1>Rule revision gate</h1><pre>'
         + escape(json.dumps(report, indent=2, ensure_ascii=False))
-        + '</pre><a href="evaluation/report.html">Rule decisions and evidence</a>', encoding="utf-8",
+        + '</pre><a href="evaluation/report.html">Rule decisions and evidence</a>',
+        encoding="utf-8",
     )
     return report
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Compare immutable rule revisions against baseline-controlled saved evidence; no network or endpoint actions.")
+    parser = argparse.ArgumentParser(
+        description=(
+            'Compare immutable rule revisions against baseline-controlled saved evidence; no network '
+            'or endpoint actions.'
+        )
+    )
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--baseline", required=True, help="Full baseline commit SHA")
     parser.add_argument("--candidate", required=True, help="Full candidate commit SHA")
     parser.add_argument("--contract", default="examples/rule-ci/contract.json")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
-    report = evaluate_revisions(args.repo, args.baseline, args.candidate, args.contract, args.output_dir)
-    print(json.dumps({k: report.get(k) for k in ("status", "decision", "baseline_commit", "candidate_commit", "reason", "counts")}, indent=2))
+    report = evaluate_revisions(
+        args.repo, args.baseline, args.candidate, args.contract, args.output_dir
+    )
+    print(
+        json.dumps(
+            {
+                k: report.get(k)
+                for k in (
+                    "status",
+                    "decision",
+                    "baseline_commit",
+                    "candidate_commit",
+                    "reason",
+                    "counts",
+                )
+            },
+            indent=2,
+        )
+    )
     return 1 if report["status"] == "failed" else status_code(report["status"])

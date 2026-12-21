@@ -46,6 +46,7 @@ def error_payload(exc):
     }
 
     from handlers.rule_contract import RuleValidationError
+    from handlers.fleet_transport import ExchangeDenied
 
     if isinstance(exc, RuleValidationError):
         payload.update(
@@ -56,7 +57,10 @@ def error_payload(exc):
     elif isinstance(exc, FileNotFoundError):
         payload.update(
             category="path_not_found",
-            next_action="Check the file or executable path and current directory. For a release, extract the complete verified package; do not copy only the executable.",
+            next_action=(
+                'Check the file or executable path and current directory. For a release, extract '
+                'the complete verified package; do not copy only the executable.'
+            ),
         )
     elif isinstance(exc, FileExistsError):
         payload.update(
@@ -68,25 +72,46 @@ def error_payload(exc):
             category="wrong_path_type",
             next_action="Check whether this argument requires a file or a directory and correct the path.",
         )
+    elif isinstance(exc, ExchangeDenied):
+        payload.update(
+            category="controller_denied",
+            next_action=(
+                'Check registration, revocation, pairing, clock and controller audit. Resolve the'
+                ' denial before retrying.'
+            ),
+        )
     elif isinstance(exc, PermissionError):
         payload.update(
             category="access_denied",
-            next_action="Check account permissions, file locks and applicable policy diagnostics. Access denied alone does not establish antivirus interference; do not disable protection.",
+            next_action=(
+                'Check account permissions, file locks and applicable policy diagnostics. Access '
+                'denied alone does not establish antivirus interference; do not disable '
+                'protection.'
+            ),
         )
     elif isinstance(exc, subprocess.TimeoutExpired):
         payload.update(
             category="timeout",
-            next_action="Inspect the saved subprocess logs and connectivity or readiness checks before retrying. Increase a timeout only after identifying the cause.",
+            next_action=(
+                'Inspect the saved subprocess logs and connectivity or readiness checks before '
+                'retrying. Increase a timeout only after identifying the cause.'
+            ),
         )
     elif isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         payload.update(
             category="storage_full",
-            next_action="Choose a location with sufficient free space. Preserve existing evidence and incomplete-run diagnostics.",
+            next_action=(
+                'Choose a location with sufficient free space. Preserve existing evidence and '
+                'incomplete-run diagnostics.'
+            ),
         )
     elif isinstance(exc, ModuleNotFoundError):
         payload.update(
             category="missing_python_module",
-            next_action="Use the complete verified executable distribution. For source development, check the documented environment dependencies.",
+            next_action=(
+                'Use the complete verified executable distribution. For source development, check'
+                ' the documented environment dependencies.'
+            ),
         )
 
     if isinstance(exc, OSError):
@@ -97,6 +122,10 @@ def error_payload(exc):
 
             if value is not None:
                 payload[key] = str(value)
+
+    for key in ("file_operation", "rollback_error"):
+        if hasattr(exc, key):
+            payload[key] = getattr(exc, key)
 
     return payload
 

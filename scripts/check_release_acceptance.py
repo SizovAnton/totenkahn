@@ -17,6 +17,7 @@ from release_acceptance import (
 )
 from build_windows_acceptance import snapshot, package_release
 from handlers.release_manifest import verify_release
+from handlers.version import VERSION
 
 
 class AcceptanceTests(unittest.TestCase):
@@ -166,12 +167,16 @@ class AcceptanceTests(unittest.TestCase):
         for name in (
             "main.py",
             "totenkahn_setup.py",
-            "validation.py",
             "prepare_acceptance_release.py",
             "pyrightconfig.json",
+            "requirements.txt",
             "requirements-quality.txt",
+            "scripts/fixtures/atomic-T1033.LICENSE.txt",
             "README.md",
             "LICENSE",
+            "NOTICE",
+            "CHANGELOG.md",
+            f"docs/RELEASE_NOTES_v{VERSION}.md",
             "config/default.config",
             "config/components.json",
             "config/dependencies.lock.json",
@@ -213,6 +218,24 @@ class AcceptanceTests(unittest.TestCase):
 
         return (build, python)
 
+    def test_reviewed_input_changes_invalidate_build(self):
+        for name in (
+            "requirements.txt",
+            "scripts/fixtures/atomic-T1033.LICENSE.txt",
+            "LICENSE",
+            "NOTICE",
+            "CHANGELOG.md",
+            f"docs/RELEASE_NOTES_v{VERSION}.md",
+        ):
+            with self.subTest(name=name):
+                root = self.root / Path(name).stem
+                root.mkdir()
+                with patch.object(self, "root", root):
+                    build, _ = self.fixture()
+                    (root / name).write_text("changed")
+                    with self.assertRaisesRegex(ValueError, "Source inputs changed"):
+                        package_release(root, build, "1" * 40)
+
     def test_source_change_prevents_packaging(self):
         build, _ = self.fixture()
         (self.root / "main.py").write_text("changed")
@@ -231,10 +254,48 @@ class AcceptanceTests(unittest.TestCase):
         ):
             release = package_release(self.root, build, "1" * 40)
 
-        self.assertEqual(verify_release(release)["status"], "passed")
+        verified = verify_release(release)
+        self.assertEqual(verified["status"], "passed")
+        self.assertEqual(verified["version"], VERSION)
+        for name in ("LICENSE", "NOTICE", "CHANGELOG.md", f"docs/RELEASE_NOTES_v{VERSION}.md"):
+            self.assertEqual((release / name).read_bytes(), (self.root / name).read_bytes())
         self.assertEqual(json.loads((release / "config/config.json").read_text()), {})
         self.assertTrue((release / "_internal-app/fixture.dll").exists())
         self.assertTrue((release / "_internal-setup/fixture.dll").exists())
+
+    def test_missing_versioned_notes_block_snapshot(self):
+        self.fixture()
+        (self.root / f"docs/RELEASE_NOTES_v{VERSION}.md").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing release notes"):
+            snapshot(self.root)
+
+    def test_only_reviewed_documentation_is_exported(self):
+        docs = self.root / "docs"
+        docs.mkdir()
+        (docs / "guide.md").write_text("guide")
+        build, python = self.fixture()
+        (docs / "local.json").write_text("local")
+        with patch("importlib.metadata.distributions", return_value=[]), patch.object(
+            sys, "base_prefix", str(python)
+        ):
+            release = package_release(self.root, build, "1" * 40)
+        self.assertEqual((release / "docs/guide.md").read_text(), "guide")
+        self.assertFalse((release / "docs/local.json").exists())
+
+    def test_distribution_rejects_sensitive_files(self):
+        from build_windows_acceptance import check_distribution_files
+
+        for name, data in (
+            ("test.PFX", b"fixture"),
+            (".env.local", b"fixture"),
+            ("notes.txt", b"x" * 65530 + b"-----BEGIN RSA PRIVATE KEY-----"),
+        ):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    check_distribution_files(self.root)
+                path.unlink()
 
     def test_bundle_collision_is_rejected(self):
         build, python = self.fixture()

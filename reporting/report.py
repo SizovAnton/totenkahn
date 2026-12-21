@@ -5,7 +5,7 @@ from handlers.file_handlers import validate_test_case
 
 
 def evaluate_manual_expectation(
-    test_context, summary, *, rule_sha256, collection_status
+    test_context, summary, *, rule_sha256, collection_status, insufficient=0
 ):
     if test_context is None:
         return {"status": "not_set", "reason": "Manual test expectation not set"}
@@ -80,6 +80,12 @@ def evaluate_manual_expectation(
         return {
             "status": "insufficient_data",
             "reason": "There are no events for which the rule condition has been evaluated.",
+        }
+
+    if not matched and insufficient:
+        return {
+            "status": "insufficient_data",
+            "reason": "Unresolved events prevent a confirmed negative decision.",
         }
 
     observed = matched > 0

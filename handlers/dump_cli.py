@@ -1,7 +1,8 @@
 from handlers.cli_help import HelpfulParser
+from handlers.workload import Workload, participation, seconds
+from handlers.resource_budget import ResourceLimitError
 from displaying.results import emit_result
 from handlers.tabular_input import ENCODINGS
-import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -29,9 +30,7 @@ def resolve_dataset(value):
         return path
 
     if not re.fullmatch("[A-Za-z0-9_-]{1,80}", value):
-        raise ValueError(
-            "Use an existing dataset path or a dataset name from dump list"
-        )
+        raise ValueError("Use an existing dataset path or a dataset name from dump list")
 
     return data_root() / "evidence" / value
 
@@ -72,9 +71,7 @@ def add_analysis_filters(parser):
 
 def analysis_filters(args):
     value = (
-        DECODER.decode(args.filters.read_text(encoding="utf-8-sig"))
-        if args.filters
-        else {}
+        DECODER.decode(args.filters.read_text(encoding="utf-8-sig")) if args.filters else {}
     )
 
     if not isinstance(value, dict):
@@ -123,10 +120,64 @@ def analysis_filters(args):
     return validate_filters(value)
 
 
-def dispatch(project, arguments):
-    if not arguments or arguments[0] != "dump":
-        return None
+def _add_resource_options(incoming, select, analyze):
+    for command in (incoming, select, analyze):
+        command.add_argument(
+            "--engine",
+            choices=("auto", "python", "native"),
+            default="auto",
+            help="Column engine for import quality or field filters. Unsupported values use Python. Sigma decisions use Python.",
+        )
+        command.add_argument(
+            "--threads",
+            type=int,
+            help="Maximum native threads per batch (1-64, production auto up to 8)",
+        )
+        command.add_argument(
+            "--resource-profile",
+            choices=("production", "lab"),
+            default="production",
+            help="Resource scheduling only. Lab has no default time or RSS quota. Emergency safeguards remain active.",
+        )
+        command.add_argument(
+            "--strategy",
+            choices=("auto", "performance", "custom"),
+            default="auto",
+            help="Adaptive scheduling, throughput preference, or explicit budgets",
+        )
+        command.add_argument(
+            "--shared-rss-mib",
+            type=int,
+            help="Stop this job when the combined sampled RSS of registered dump processes in this data directory reaches the budget (MiB)",
+        )
+        command.add_argument(
+            "--max-output-mib",
+            type=int,
+            help="Sampled output directory size budget (MiB)",
+        )
+        command.add_argument(
+            "--max-rss-mib", type=int, help="Stop at sampled process RSS (MiB)"
+        )
+        command.add_argument(
+            "--min-free-mib",
+            type=int,
+            help="Keep free space on the output volume (MiB, safety floor 32)",
+        )
+        command.add_argument(
+            "--time-budget",
+            type=seconds,
+            help="Cooperative work deadline, e.g. 45m or 2h",
+        )
+        command.add_argument(
+            "-v",
+            "--verbose",
+            action="count",
+            default=0,
+            help="Scheduling decisions, -vv includes sampled metrics",
+        )
 
+
+def _build_parser():
     parser = HelpfulParser(
         prog="totenkahn dump",
         description="Import and inspect saved evidence without Atomic or SIEM access",
@@ -141,15 +192,13 @@ def dispatch(project, arguments):
     incoming.add_argument("source", type=Path)
     incoming.add_argument(
         "--profile",
-        help="generic-v1, splunk-v1, elastic-discover-v1, or explicit mapping JSON",
+        help="Profile ID from dump profiles or an explicit mapping JSON file",
     )
     incoming.add_argument(
         "--name",
         help="Dataset name under the private evidence directory",
     )
-    incoming.add_argument(
-        "--output-dir", type=Path, help="New external dataset directory"
-    )
+    incoming.add_argument("--output-dir", type=Path, help="New external dataset directory")
     incoming.add_argument(
         "--timeout",
         type=int,
@@ -247,250 +296,196 @@ def dispatch(project, arguments):
     analyze.add_argument("--output-dir", type=Path)
     analyze.add_argument("--json", action="store_true")
     add_analysis_filters(analyze)
+    _add_resource_options(incoming, select, analyze)
+    return parser
+
+
+def dispatch(project, arguments):
+    if not arguments or arguments[0] != "dump":
+        return None
+
+    parser = _build_parser()
     args = parser.parse_args(arguments[1:])
-    report = {}
-    reader_options = (
-        {
-            key: getattr(args, key)
-            for key in ("encoding", "delimiter", "null_value", "max_expanded_mib")
-        }
-        if args.action in {"import", "preview"}
-        else {}
+    from handlers.access import local
+
+    local("dump", args)
+    if hasattr(args, "engine"):
+        from handlers.columns import Columns
+
+        try:
+            registry = data_root() / "workloads"
+            workload = Workload(
+                args.resource_profile,
+                args.strategy,
+                args.threads,
+                args.max_rss_mib,
+                args.min_free_mib,
+                args.time_budget,
+                args.verbose,
+                registry,
+                args.max_output_mib,
+                args.shared_rss_mib,
+            )
+            columns = Columns(args.engine, args.threads, workload)
+        except ValueError as exc:
+            parser.error(str(exc))
+        with participation(registry):
+            try:
+                return execute(project, parser, args, columns)
+            except ResourceLimitError as error:
+                emit_result(
+                    {
+                        "status": "needs_verification",
+                        "reason": str(error),
+                        "coverage": "incomplete",
+                        "resources": workload.summary(),
+                    },
+                    "Resource stop",
+                    json_output=args.json,
+                )
+                return 3
+    return execute(project, parser, args, None)
+
+
+def verification_result(dataset) -> dict:
+    result = dict(verify_dataset(dataset))
+    if result["status"] == "passed" and result["dataset_status"] == "partial":
+        result.update(
+            status="needs_verification",
+            reason="Local integrity verified. Rejected records limit coverage.",
+        )
+    return result
+
+
+def _progress(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def _dataset_result(report, output, *, recovered):
+    keys = (
+        ("status", "counts", "recovery", "limitations")
+        if recovered
+        else ("status", "dataset_id", "counts", "quality")
+    )
+    keys += ("reason", "errors", "persistence_error", "resource_limit", "coverage")
+    result = {key: report[key] for key in keys if key in report}
+    directory = output.resolve()
+    result["dataset"] = str(directory)
+    if not recovered:
+        result["manifest"] = str(directory / "manifest.json")
+    result["report"] = str(directory / "report.html")
+    return result
+
+
+def _explain_decision(args):
+    from handlers.dump_analysis import explain_row
+    from reporting.explanation import explain_evaluation
+
+    record = explain_row(args.analysis, args.rule_number, args.row)
+    view = {
+        key: record[key]
+        for key in ("row_id", "status", "reason", "engine_result_provisional")
+    }
+    if record["engine_evaluation"] is not None:
+        view["explanation"] = explain_evaluation(record["engine_evaluation"])["summary"]
+    emit_result(
+        {"status": "passed", "record": record},
+        "Saved decision",
+        json_output=args.json,
+        human_payload={"status": "passed", "decision": view},
+    )
+    return 0
+
+
+def _recover_dataset(project, parser, args):
+    from handlers.evidence_recovery import recover_dump
+
+    report = recover_dump(
+        project,
+        resolve_dataset(args.dataset),
+        args.output_dir,
+        timeout=args.timeout,
+        progress=_progress,
+    )
+    return _dataset_result(report, args.output_dir, recovered=True)
+
+
+def _import_dataset(project, parser, args, columns, reader_options):
+    if args.name and args.output_dir:
+        parser.error("--name and --output-dir are mutually exclusive")
+
+    name = (
+        args.name or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
     )
 
-    if args.action == "explain":
-        from handlers.dump_analysis import explain_row
-        from reporting.explanation import explain_evaluation
-
-        record = explain_row(args.analysis, args.rule_number, args.row)
-        view = {
-            key: record[key]
-            for key in ("row_id", "status", "reason", "engine_result_provisional")
-        }
-        if record["engine_evaluation"] is not None:
-            view["explanation"] = explain_evaluation(record["engine_evaluation"])[
-                "summary"
-            ]
-        emit_result(
-            {"status": "passed", "record": record},
-            "Saved decision",
-            json_output=args.json,
-            human_payload={"status": "passed", "decision": view},
-        )
-        return 0
-    if args.action == "recover":
-        from handlers.evidence_recovery import recover_dump
-
-        if not 1 <= args.timeout <= 86400:
-            parser.error("timeout must be between 1 and 86400")
-
-        report = recover_dump(
-            project,
-            resolve_dataset(args.dataset),
-            args.output_dir,
-            timeout=args.timeout,
-            progress=lambda message: print(message, file=sys.stderr, flush=True),
-        )
-        result = {
-            key: report[key]
-            for key in (
-                "status",
-                "counts",
-                "recovery",
-                "limitations",
-                "reason",
-                "errors",
-                "persistence_error",
-                "resource_limit",
-                "coverage",
-            )
-            if key in report
-        }
-        result["dataset"] = str(args.output_dir.resolve())
-        result["report"] = str(args.output_dir.resolve() / "report.html")
-    elif args.action == "preview":
-        result = preview_source(
-            args.source,
-            profile=args.profile,
-            limit=args.limit,
-            reader_options=reader_options,
-        )
-    elif args.action == "select":
-        if args.name and args.output_dir:
-            parser.error("--name and --output-dir are mutually exclusive")
-
-        name = args.name or "selection-" + uuid4().hex[:12]
-
-        if not re.fullmatch("[A-Za-z0-9_-]{1,80}", name):
-            parser.error("Invalid selection name")
-
-        output = args.output_dir or data_root() / "selections" / name
-        result = create_selection(
-            resolve_dataset(args.dataset), output, analysis_filters(args)
-        )
-        result["selection_directory"] = str(output.resolve())
-    elif args.action == "selections":
-        items = []
-
-        for path in sorted((data_root() / "selections").glob("*/selection.json")):
-            item = DECODER.decode(path.read_text(encoding="utf-8"))
-            items.append(
-                {
-                    "name": path.parent.name,
-                    "path": str(path.parent),
-                    "count": item["count"],
-                    "dataset_id": item["dataset_id"],
-                    "status": item["status"],
-                },
-            )
-
-        result = {"status": "passed", "selections": items}
-    elif args.action == "analyze":
-        output = args.output_dir or data_root() / "reports" / (
-            "dump-" + uuid4().hex[:12]
-        )
-        if args.estimate:
-            from handlers.dump_analysis import estimate_analysis
-
-            if (
-                args.preflight
-                or args.selection
-                or analysis_filters(args)
-                or args.output_dir
-            ):
-                parser.error(
-                    "--estimate samples the whole dataset without filters, selection, preflight or output directory"
-                )
-            estimate = estimate_analysis(
-                project,
-                resolve_dataset(args.dataset),
-                args.rule,
-                args.rules_dir,
-                args.mapping,
-                args.report_level,
-            )
-            emit_result(estimate, "Analysis estimate", json_output=args.json)
-            return 0
-        report = analyze_dump(
-            project,
-            resolve_dataset(args.dataset),
-            output,
-            rule=args.rule,
-            rules_dir=args.rules_dir,
-            selection=resolve_selection(args.selection) if args.selection else None,
-            filters=analysis_filters(args),
-            mapping_path=args.mapping,
-            preflight_only=args.preflight,
-            report_level=args.report_level,
-            progress=lambda message: print(message, file=sys.stderr, flush=True),
-        )
-        result = {
-            "status": report["status"],
-            "report": str(output.resolve() / "report.json"),
-            "html": str(output.resolve() / "report.html"),
-            "rules": len(report["rules"]),
-            "report_level": args.report_level,
-            "reason": report.get("reason"),
-        }
-    elif args.action == "import":
-        if args.timeout <= 0 or args.timeout > 86400:
-            parser.error("timeout must be between 1 and 86400")
-
-        if args.name and args.output_dir:
-            parser.error("--name and --output-dir are mutually exclusive")
-
-        name = (
-            args.name
-            or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
+    if not re.fullmatch("[A-Za-z0-9_-]{1,80}", name):
+        parser.error(
+            "Dataset name must contain 1..80 letters, digits, underscores or hyphens"
         )
 
-        if not re.fullmatch("[A-Za-z0-9_-]{1,80}", name):
+    output = args.output_dir or data_root() / "evidence" / name
+    report = import_dump(
+        project,
+        args.source,
+        output,
+        profile=args.profile,
+        reader_options=reader_options,
+        timeout=args.timeout,
+        max_records=args.max_records,
+        columns=columns,
+        max_source_mib=args.max_source_mib,
+        progress=_progress,
+    )
+    return _dataset_result(report, output, recovered=False)
+
+
+def _analyze_dataset(project, parser, args, columns):
+    output = args.output_dir or data_root() / "reports" / ("dump-" + uuid4().hex[:12])
+    if args.estimate:
+        from handlers.dump_analysis import estimate_analysis
+
+        if args.preflight or args.selection or analysis_filters(args) or args.output_dir:
             parser.error(
-                "Dataset name must contain 1..80 letters, digits, underscores or hyphens"
+                "--estimate samples the whole dataset without filters, selection, preflight or output directory"
             )
-
-        output = args.output_dir or data_root() / "evidence" / name
-        report = import_dump(
+        estimate = estimate_analysis(
             project,
-            args.source,
-            output,
-            profile=args.profile,
-            reader_options=reader_options,
-            timeout=args.timeout,
-            max_records=args.max_records,
-            max_source_mib=args.max_source_mib,
-            progress=lambda message: print(message, file=sys.stderr, flush=True),
+            resolve_dataset(args.dataset),
+            args.rule,
+            args.rules_dir,
+            args.mapping,
+            args.report_level,
+            columns=columns,
         )
-        result = {
-            key: report[key]
-            for key in (
-                "status",
-                "dataset_id",
-                "counts",
-                "quality",
-                "reason",
-                "errors",
-                "persistence_error",
-                "resource_limit",
-                "coverage",
-            )
-            if key in report
-        }
-        result["dataset"] = str(output.resolve())
-        result["manifest"] = str(output.resolve() / "manifest.json")
-        result["report"] = str(output.resolve() / "report.html")
-    elif args.action == "profiles":
-        result = {"status": "passed", "profiles": PROFILES}
-    elif args.action == "list":
-        items = []
+        emit_result(estimate, "Analysis estimate", json_output=args.json)
+        return None
+    report = analyze_dump(
+        project,
+        resolve_dataset(args.dataset),
+        output,
+        rule=args.rule,
+        rules_dir=args.rules_dir,
+        selection=resolve_selection(args.selection) if args.selection else None,
+        filters=analysis_filters(args),
+        mapping_path=args.mapping,
+        preflight_only=args.preflight,
+        report_level=args.report_level,
+        columns=columns,
+        progress=_progress,
+    )
+    result = {
+        "status": report["status"],
+        "report": str(output.resolve() / "report.json"),
+        "html": str(output.resolve() / "report.html"),
+        "rules": len(report["rules"]),
+        "report_level": args.report_level,
+        "reason": report.get("reason"),
+    }
 
-        for path in sorted((data_root() / "evidence").glob("*/manifest.json")):
-            try:
-                manifest = json.loads(path.read_text(encoding="utf-8"))
-                items.append(
-                    {
-                        "name": path.parent.name,
-                        "path": str(path.parent),
-                        "status": manifest["status"],
-                        "created_at": manifest["created_at"],
-                        "counts": manifest["counts"],
-                    },
-                )
-            except (OSError, ValueError, KeyError) as exc:
-                items.append(
-                    {"path": str(path.parent), "status": "error", "reason": str(exc)}
-                )
+    return result, report
 
-        result = {"status": "passed", "datasets": items}
-    else:
-        dataset = resolve_dataset(args.dataset)
 
-        if args.action == "summary":
-            result = json.loads((dataset / "manifest.json").read_text(encoding="utf-8"))
-        elif args.action == "issues":
-            result = list_issues(dataset, after=args.after, limit=args.limit)
-        elif args.action == "verify":
-            result = verify_dataset(dataset)
-        elif args.action == "show":
-            if args.row <= 0:
-                parser.error("row must be positive")
-
-            result = inspect_dataset(dataset, row_id=args.row)
-
-            if not result["items"]:
-                result.update(status="error", reason="No such row in dataset")
-        else:
-            result = inspect_dataset(
-                dataset,
-                host=args.host,
-                event_type=args.event_type,
-                text=args.text,
-                start=args.start,
-                end=args.end,
-                limit=args.limit,
-                after=args.after,
-            )
-
+def _human_result(args, result, report):
     human_result = result
 
     if args.action == "summary":
@@ -540,6 +535,137 @@ def dispatch(project, arguments):
             ],
             "limitations": report.get("limitations", []),
         }
+
+    return human_result
+
+
+def execute(project, parser, args, columns):
+    if args.action in {"import", "recover"} and not 1 <= args.timeout <= 86400:
+        parser.error("timeout must be between 1 and 86400")
+
+    report = {}
+    reader_options = (
+        {
+            key: getattr(args, key)
+            for key in ("encoding", "delimiter", "null_value", "max_expanded_mib")
+        }
+        if args.action in {"import", "preview"}
+        else {}
+    )
+
+    if args.action == "explain":
+        return _explain_decision(args)
+
+    if args.action == "recover":
+        result = _recover_dataset(project, parser, args)
+
+    elif args.action == "preview":
+        result = preview_source(
+            args.source,
+            profile=args.profile,
+            limit=args.limit,
+            reader_options=reader_options,
+        )
+    elif args.action == "select":
+        if args.name and args.output_dir:
+            parser.error("--name and --output-dir are mutually exclusive")
+
+        name = args.name or "selection-" + uuid4().hex[:12]
+
+        if not re.fullmatch("[A-Za-z0-9_-]{1,80}", name):
+            parser.error("Invalid selection name")
+
+        output = args.output_dir or data_root() / "selections" / name
+        result = create_selection(
+            resolve_dataset(args.dataset), output, analysis_filters(args), columns
+        )
+        result["selection_directory"] = str(output.resolve())
+    elif args.action == "selections":
+        items = []
+
+        for path in sorted((data_root() / "selections").glob("*/selection.json")):
+            item = DECODER.decode(path.read_text(encoding="utf-8"))
+            items.append(
+                {
+                    "name": path.parent.name,
+                    "path": str(path.parent),
+                    "count": item["count"],
+                    "dataset_id": item["dataset_id"],
+                    "status": item["status"],
+                },
+            )
+
+        result = {"status": "passed", "selections": items}
+    elif args.action == "analyze":
+        analysis = _analyze_dataset(project, parser, args, columns)
+        if analysis is None:
+            return 0
+        result, report = analysis
+
+    elif args.action == "import":
+        result = _import_dataset(project, parser, args, columns, reader_options)
+
+    elif args.action == "profiles":
+        result = {"status": "passed", "profiles": PROFILES}
+    elif args.action == "list":
+        items = []
+
+        for path in sorted((data_root() / "evidence").glob("*/manifest.json")):
+            try:
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                items.append(
+                    {
+                        "name": path.parent.name,
+                        "path": str(path.parent),
+                        "status": manifest["status"],
+                        "created_at": manifest["created_at"],
+                        "counts": manifest["counts"],
+                    },
+                )
+            except (OSError, ValueError, KeyError) as exc:
+                items.append(
+                    {"path": str(path.parent), "status": "error", "reason": str(exc)}
+                )
+
+        result = {"status": "passed", "datasets": items}
+    else:
+        dataset = resolve_dataset(args.dataset)
+
+        if args.action == "summary":
+            result = json.loads((dataset / "manifest.json").read_text(encoding="utf-8"))
+        elif args.action == "issues":
+            result = list_issues(dataset, after=args.after, limit=args.limit)
+        elif args.action == "verify":
+            result = verification_result(dataset)
+        elif args.action == "show":
+            if args.row <= 0:
+                parser.error("row must be positive")
+
+            result = inspect_dataset(dataset, row_id=args.row)
+
+            if not result["items"]:
+                result.update(status="error", reason="No such row in dataset")
+        else:
+            result = inspect_dataset(
+                dataset,
+                host=args.host,
+                event_type=args.event_type,
+                text=args.text,
+                start=args.start,
+                end=args.end,
+                limit=args.limit,
+                after=args.after,
+            )
+
+    if columns is not None:
+        result = {
+            **result,
+            "columns": columns.summary(),
+            "resources": columns.workload.summary(),
+        }
+        if columns.workload.stop:
+            result["coverage"] = "incomplete"
+    human_result = _human_result(args, result, report)
 
     emit_result(
         result,

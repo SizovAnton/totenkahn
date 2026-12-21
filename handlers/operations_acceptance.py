@@ -1,3 +1,4 @@
+from reporting import atomic_write
 import json
 from pathlib import Path
 import time
@@ -14,7 +15,7 @@ from handlers.evidence import file_hash, import_dump, inspect_dataset, verify_da
 from handlers.evidence_recovery import recover_dump
 from handlers.hunt_runner import run_hunt
 from handlers.hunt_store import define_hunt
-from handlers.offline_acceptance import fixture_files, read_json, write_json
+from handlers.offline_acceptance import fixture_files, read_json
 from reporting.offline_report import document, link, value_html
 
 
@@ -47,8 +48,7 @@ def run_operations(project, output, *, events=5000, max_peak_mib=256):
     }
 
     def save():
-        write_json(output / "report.json.tmp", report)
-        (output / "report.json.tmp").replace(output / "report.json")
+        atomic_write.write_json(output / "report.json", report)
         body = "<h1>Operational acceptance — " + report["status"] + "</h1>"
         body += "<p>Scale, bounded report pages, interruption and recovery. Expected interrupted operations are controls, not successful full imports.</p>"
         body += "<h2>Checks</h2>" + value_html(report["checks"])
@@ -60,8 +60,8 @@ def run_operations(project, output, *, events=5000, max_peak_mib=256):
             body += "<li>" + link(path.relative_to(output).as_posix()) + "</li>"
 
         body += "</ul>" + link("report.json")
-        (output / "index.html").write_text(
-            document("Operational acceptance", body), encoding="utf-8"
+        atomic_write.write_text(
+            output / "index.html", document("Operational acceptance", body)
         )
 
     def check(name, expected, observed):
@@ -292,8 +292,9 @@ def run_operations(project, output, *, events=5000, max_peak_mib=256):
             reason="Operational acceptance interrupted; completed checks and artifacts retained",
         )
     except Exception as exc:
+        if getattr(exc, "report_target", None):
+            raise
         report.update(status="error", reason=str(exc), error_type=type(exc).__name__)
-    finally:
-        save()
+    save()
 
     return report

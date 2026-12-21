@@ -1,3 +1,4 @@
+import os
 from contextlib import redirect_stdout, redirect_stderr
 
 import io
@@ -297,7 +298,10 @@ class StabilityTests(unittest.TestCase):
         ):
             process_control.terminate_process(process)
 
-        self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/PID", "123", "/T", "/F"])
+        self.assertEqual(Path(run.call_args.args[0][0]).name, "taskkill.exe")
+        self.assertEqual(run.call_args.args[0][1:], ["/PID", "123", "/T", "/F"])
+        if os.name=="nt":
+            self.assertTrue(Path(run.call_args.args[0][0]).is_absolute())
         process.kill.assert_called_once()
         process.wait.assert_called_once_with(timeout=15)
 

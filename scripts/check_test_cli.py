@@ -53,6 +53,14 @@ class TestWorkflowTests(unittest.TestCase):
 
         return test_cli.prepare_invocation(self.root, args + list(extra))
 
+    def test_manual_background_duration(self):
+        args = self.invoke("--background", "--duration", "3d", mode="manual")
+        self.mocks["telemetry.inspect"].assert_called_once()
+        self.assertIn("--manual-background", args)
+        self.assertEqual(args[args.index("--manual-duration") + 1], "259200")
+        self.assertNotIn("--manual-background", self.invoke(mode="manual"))
+        self.mocks["build_plan"].assert_not_called()
+
     def test_yes_aliases_approve_scenario_without_enabling_extra_operations(self):
         for flag in ("-y", "--yes"):
             with self.subTest(flag=flag):
@@ -141,6 +149,11 @@ class TestWorkflowTests(unittest.TestCase):
 
         self.mocks["prepare_resources"].assert_not_called()
         self.mocks["telemetry.prepare"].assert_not_called()
+
+    def test_manual_duration(self):
+        args=self.invoke("--duration","3d",mode="manual")
+        self.assertEqual(args[args.index("--manual-duration")+1],"259200")
+        self.assertNotIn("--manual-duration",self.invoke(mode="manual"))
 
     def test_manual_never_requests_atomic(self):
         args = self.invoke(mode="manual")

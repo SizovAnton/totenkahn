@@ -1,3 +1,5 @@
+from reporting import atomic_write
+from reporting.security import STATIC_POLICY
 import copy
 import json
 from pathlib import Path
@@ -164,17 +166,17 @@ def run_scenario_acceptance(project, output):
         "atomic_tests_executed": 0,
         "checks": checks,
     }
-    (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    atomic_write.write_json(output / "report.json", report, newline=False, ensure_ascii=True)
     links = "".join(
         '<p><a href="' + c["html"] + '">' + c["name"] + "</a></p>" for c in checks
     )
-    (output / "report.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario acceptance</title>'
+    atomic_write.write_text(
+        output / "report.html",
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Scenario acceptance</title>'
         + STYLE
         + "<body><h1>Scenario acceptance</h1>"
         + render_value(report)
         + links
         + "</body></html>",
-        encoding="utf-8",
     )
     return report

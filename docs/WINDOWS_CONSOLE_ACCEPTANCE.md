@@ -1,4 +1,4 @@
-# Windows console compatibility — v0.1.1 development
+# Windows console compatibility — v1.0.0 candidate
 
 ## Мета
 
@@ -17,15 +17,15 @@
 
 Зберіть новий candidate зі зміненого коміту через наявний Windows build workflow. Використовуйте повний внутрішній ZIP програми, а не ci-windows діагностику. Перевірте SHA-256 за відповідним build run. Не замінюйте прийнятий пакет v0.1.0.
 
-Приклад нижче: новий пакет розпакований у C:\TotenkahnServer\candidate-v011. Команди запускаються у новому вікні Windows PowerShell. Каталог console-v011 має бути новим.
+Приклад нижче: новий пакет розпакований у C:\TotenkahnServer\candidate-v100. Команди запускаються у новому вікні Windows PowerShell. Каталог console-v100 має бути новим.
 
 ```powershell
-Set-Location 'C:\TotenkahnServer\candidate-v011'
+Set-Location 'C:\TotenkahnServer\candidate-v100'
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath '.\totenkahn.exe')) { throw 'Complete candidate package is required' }
 $manifest = Get-Content -LiteralPath '.\release-manifest.json' -Raw | ConvertFrom-Json
-if ($manifest.version -ne '0.1.1') { throw 'Wrong candidate version' }
-New-Item -ItemType Directory -Path 'C:\TotenkahnServer\console-v011' -ErrorAction Stop
+if ($manifest.version -ne '1.0.0') { throw 'Wrong candidate version' }
+New-Item -ItemType Directory -Path 'C:\TotenkahnServer\console-v100' -ErrorAction Stop
 ```
 
 ## 1. Звичайна консоль
@@ -37,14 +37,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Profiles failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Setup help failed' }
 ```
 
-Перевірити: банер v0.1.1, текст читабельний, немає літеральних [1;36m та інших ESC-послідовностей. У старій консолі відсутність кольорів є очікуваною. Повторіть у Windows Terminal, якщо він доступний: кольори допускаються лише при підтримці VT.
+Перевірити: банер v1.0.0, текст читабельний, немає літеральних [1;36m та інших ESC-послідовностей. У старій консолі відсутність кольорів є очікуваною. Повторіть у Windows Terminal, якщо він доступний: кольори допускаються лише при підтримці VT.
 
 ## 2. Звичайний текст навіть при примусовому кольорі
 
 Запустіть у окремому PowerShell-вікні, яке після перевірки можна закрити:
 
 ```powershell
-Set-Location 'C:\TotenkahnServer\candidate-v011'
+Set-Location 'C:\TotenkahnServer\candidate-v100'
 $env:NO_COLOR = '1'
 $env:FORCE_COLOR = '1'
 .\totenkahn.exe dump profiles
@@ -62,7 +62,7 @@ if ($LASTEXITCODE -ne 0) { throw 'JSON profiles failed' }
 $text = $lines -join "`n"
 if ($text.Contains([string][char]27)) { throw 'ANSI found in JSON' }
 $null = $text | ConvertFrom-Json -ErrorAction Stop
-[IO.File]::WriteAllText('C:\TotenkahnServer\console-v011\profiles.json', $text, (New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText('C:\TotenkahnServer\console-v100\profiles.json', $text, (New-Object Text.UTF8Encoding($false)))
 
 $lines = & '.\totenkahn.exe' dump import --json
 if ($LASTEXITCODE -ne 2) { throw 'Expected syntax error exit 2' }
@@ -76,7 +76,7 @@ $result | Format-List
 ## 4. Повний офлайн-регресійний сценарій
 
 ```powershell
-.\totenkahn.exe self-test offline --output-dir 'C:\TotenkahnServer\console-v011\offline'
+.\totenkahn.exe self-test offline --output-dir 'C:\TotenkahnServer\console-v100\offline'
 if ($LASTEXITCODE -ne 0) { throw 'Offline acceptance failed; retain reports' }
 ```
 

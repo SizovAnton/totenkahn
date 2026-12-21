@@ -1,3 +1,5 @@
+from reporting import atomic_write
+from reporting.security import STATIC_POLICY
 import json
 from hashlib import sha256
 from html import escape
@@ -161,15 +163,15 @@ def run_rule_acceptance(output):
             if p.is_file()
         },
     }
-    (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (output / "report.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Rule contract acceptance</title><body><h1>Rule contract acceptance</h1><p>'
+    atomic_write.write_json(output / "report.json", report, newline=False, ensure_ascii=True)
+    atomic_write.write_text(
+        output / "report.html",
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Rule contract acceptance</title><body><h1>Rule contract acceptance</h1><p>'
         + escape(report["scope"])
         + "</p><p>"
         + report["status"]
         + "</p>"
         + "".join(pages)
         + "</body></html>",
-        encoding="utf-8",
     )
     return report

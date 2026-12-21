@@ -43,6 +43,9 @@ def dispatch(arguments):
     )
     verify.add_argument("--json", action="store_true")
     args = parser.parse_args(arguments[1:])
+    from handlers.access import local
+
+    local("alert", args)
     output = args.output_dir or data_root() / "alert-validation" / str(uuid4())
     result = run_alert_validation(args.contract, args.events, args.alerts, output)
     emit_result(

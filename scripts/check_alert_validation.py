@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from handlers.alert_acceptance import fixtures, controls, response, run_alert_acceptance
+from handlers.alert_acceptance import fixtures, controls, response
 from handlers.alert_validation import (
     evaluate_alerts,
     run_alert_validation,

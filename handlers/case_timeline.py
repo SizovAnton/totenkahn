@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from html import escape
 import json
 from pathlib import Path
@@ -237,7 +238,7 @@ def write_timeline(index, report, output):
                     report["pages"].append(name)
                     page = (output / name).open("x", encoding="utf-8")
                     page.write(
-                        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Case timeline</title>'
+                        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Case timeline</title>'
                         + STYLE
                         + '<body><a href="report.html">Case summary</a>',
                     )
@@ -286,7 +287,7 @@ def write_timeline(index, report, output):
 
 def write_summary(report, case, output):
     html = (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>totenkahn case</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>totenkahn case</title>'
         + STYLE
         + "<body><h1>"
         + escape(case["title"])

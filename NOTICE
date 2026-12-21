@@ -1,0 +1,15 @@
+Totenkahn
+Copyright 2026 SizovAnton
+
+Totenkahn 1.0.0 is licensed under the Apache License, Version 2.0.
+See LICENSE for the full terms.
+Third-party components retain their respective licenses.
+
+Atomic Red Team
+Copyright (c) 2018 Red Canary, Inc.
+
+The Totenkahn source tree includes the Atomic Red Team T1033 test definition
+in scripts/fixtures/atomic-T1033.yaml under the MIT License.
+The complete notice and license are in scripts/fixtures/atomic-T1033.LICENSE.txt.
+Upstream source:
+https://github.com/redcanaryco/atomic-red-team/blob/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1033/T1033.yaml

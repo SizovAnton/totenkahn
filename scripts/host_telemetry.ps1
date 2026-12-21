@@ -1,7 +1,14 @@
-param([Parameter(Mandatory=$true)][string]$RequestPath)
+param([Parameter(Mandatory=$true)][string]$RequestPath, [string]$ResponsePath)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+function Write-Response([string]$Json) {
+    if ($ResponsePath) {
+        [IO.File]::WriteAllText($ResponsePath,$Json,[Text.UTF8Encoding]::new($false))
+    } else {
+        [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+        [Console]::Out.WriteLine($Json)
+    }
+}
 $allowedChannels=@('Security','Microsoft-Windows-Sysmon/Operational')
 $auditKey='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
 $auditValue='ProcessCreationIncludeCmdLine_Enabled'
@@ -64,7 +71,7 @@ function Read-CommandLine {
     }
 
 }
-function Get-HostObservation($channels) {
+function Get-HostObservation($channels, [string]$scope="full") {
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     $principal=[Security.Principal.WindowsPrincipal]::new($identity)
     $machineKey=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Cryptography')
@@ -123,6 +130,18 @@ function Get-HostObservation($channels) {
                 $config.Dispose()
             }
         }
+        if ($entry.readable) {
+            $id = if ($name -eq 'Security') { 4688 } else { 1 }
+            $entry.command_line_sample = 'no_recent_event'
+            try {
+                $sample = Get-WinEvent -FilterHashtable @{LogName=$name;Id=$id;StartTime=(Get-Date).AddMinutes(-15)} -MaxEvents 1 -ErrorAction Stop
+                $xml = [xml]$sample.ToXml()
+                $field = $xml.Event.EventData.Data | Where-Object { $_.Name -eq 'CommandLine' }
+                $entry.command_line_sample = if ([string]::IsNullOrWhiteSpace($field.InnerText)) { 'missing_or_empty' } else { 'present' }
+            } catch {
+                if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $entry.command_line_sample = 'unavailable' }
+            }
+        }
         $result.channels[$name]=$entry
 
     }
@@ -135,6 +154,15 @@ function Get-HostObservation($channels) {
         $result.command_line=Read-CommandLine
     } catch {
         $result.errors.command_line=$_.Exception.Message
+    }
+    Read-SysmonInventory $result $channels $scope
+    return $result
+}
+
+function Read-SysmonInventory($result, $channels, [string]$scope) {
+    if ($scope -ceq 'security_only' -and @($channels).Count -eq 1 -and $channels -ccontains 'Security') {
+        $result.native_sysmon='NotChecked'
+        return
     }
     try {
         $features=@(Get-WindowsOptionalFeature -Online -ErrorAction Stop | Where-Object {
@@ -203,8 +231,6 @@ function Get-HostObservation($channels) {
     } catch {
         $result.errors.sysmon=$_.Exception.Message
     }
-    return $result
-
 }
 function Resource($observation,[string]$key) {
     if ($key.StartsWith('channel:')) {
@@ -255,7 +281,7 @@ try {
         $result.archive_sha256=$request.archive_sha256
 
     } elseif ($request.action -eq 'observe') {
-        $result=Get-HostObservation $request.channels
+        $result=Get-HostObservation $request.channels $request.scope
 
     } elseif ($request.action -eq 'set') {
         $before=Get-HostObservation $request.channels
@@ -362,13 +388,13 @@ try {
     } else {
         throw 'Unsupported telemetry action'
     }
-    [Console]::Out.WriteLine((@{
+    Write-Response ((@{
         status='passed'
         result=$result
     }|ConvertTo-Json -Depth 15 -Compress))
 
 } catch {
-    [Console]::Out.WriteLine((@{
+    Write-Response ((@{
         status='error'
         reason=$_.Exception.Message
     }|ConvertTo-Json -Compress))

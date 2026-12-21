@@ -1,5 +1,6 @@
+from reporting import atomic_write
+from reporting.security import STATIC_POLICY
 import copy
-import json
 from pathlib import Path
 
 from handlers.case_assessment import assess_case
@@ -171,12 +172,12 @@ def run_multihost(project, output):
     report["status"] = (
         "passed" if all(c["status"] == "passed" for c in report["checks"]) else "failed"
     )
-    (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (output / "report.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Multi-host acceptance</title><style>'
+    atomic_write.write_json(output / "report.json", report, newline=False, ensure_ascii=True)
+    atomic_write.write_text(
+        output / "report.html",
+        '<!doctype html><meta charset="utf-8">' + STATIC_POLICY + '<title>Multi-host acceptance</title><style>'
         + STYLE
         + "</style><h1>Multi-host evidence acceptance</h1>"
         + render_value(report),
-        encoding="utf-8",
     )
     return report

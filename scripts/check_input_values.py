@@ -18,7 +18,7 @@ from handlers.evidence import (
     preview_source,
 )
 from handlers.matching import field_check, validate_rule, report_handler
-from handlers.value_operations import number, advanced
+from handlers.value_operations import advanced
 from handlers.dump_analysis import analyze_dump
 from handlers.hunt_definition import evaluate, validate_expression
 from handlers.case_store import create_case, add_dataset, verify_case, export_case

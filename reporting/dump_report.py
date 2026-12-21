@@ -2,9 +2,9 @@ from html import escape
 import json
 from handlers.evidence import file_hash
 from reporting.explanation import render_explanation
-from reporting.html_report import render_value, render_event_evaluation
+from reporting.html_report import report_policy, render_value, render_event_evaluation
 
-STYLE = "<style>body{font:16px/1.5 system-ui;margin:2rem auto;max-width:1100px;padding:0 1rem;color:#172033}article{border:1px solid #ccc;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}details{margin:.8rem 0}a{color:#174ea6}.notice{background:#fff4cc;padding:.8rem}.checks-scroll{overflow:auto}</style>"
+STYLE = report_policy() + "<style>body{font:16px/1.5 system-ui;margin:2rem auto;max-width:1100px;padding:0 1rem;color:#172033}article{border:1px solid #ccc;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}details{margin:.8rem 0}a{color:#174ea6}.notice{background:#fff4cc;padding:.8rem}.checks-scroll{overflow:auto}</style>"
 
 
 class EventPages:

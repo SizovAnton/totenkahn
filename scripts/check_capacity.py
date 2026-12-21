@@ -6,11 +6,12 @@ import sys
 import tempfile
 from typing import Any, cast
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from handlers.capacity_acceptance import run_capacity, supervise
+from handlers import process_control
 from handlers.resource_budget import directory_bytes, process_rss
 from handlers.evidence import import_dump, verify_dataset
 from handlers.evidence_recovery import recover_dump
@@ -20,7 +21,7 @@ from handlers.case_store import case_lock, create_case
 class CapacityTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
+        self.addCleanup(process_control.retry_sharing_violation, temporary.cleanup)
         self.root = Path(temporary.name)
         self.source = self.root / "events.jsonl"
         self.source.write_text(
@@ -49,8 +50,96 @@ class CapacityTests(unittest.TestCase):
         original = (dataset / report["files"][0]["stored"]).read_bytes()
         self.assertEqual(original, self.source.read_bytes())
         recovered = recover_dump(ROOT, dataset, self.root / "recovered")
+        self.assertEqual(recovered["recovery"]["reused_rows"], 2)
         self.assertEqual(recovered["counts"]["accepted"], 3)
         self.assertEqual(verify_dataset(self.root / "recovered")["status"], "passed")
+
+    def test_checkpoint_mismatch_restarts_from_original(self):
+        import sqlite3
+        from contextlib import closing
+
+        old = self.root / "limited"
+        import_dump(ROOT, self.source, old, profile="generic-v1", max_records=2)
+        with closing(sqlite3.connect(old / "index.sqlite")) as db:
+            db.execute("UPDATE event_rows SET raw='changed' WHERE row_id=1")
+            db.commit()
+        snapshot = (old / "index.sqlite").read_bytes()
+        new = self.root / "restarted"
+        result = recover_dump(ROOT, old, new)
+        self.assertNotIn("reused_rows", result["recovery"])
+        self.assertEqual(result["counts"]["accepted"], 3)
+        self.assertEqual(verify_dataset(new)["status"], "passed")
+        self.assertEqual((old / "index.sqlite").read_bytes(), snapshot)
+
+    def test_recover_committed_prefix_after_abrupt_stop(self):
+        from handlers.evidence import read_index
+
+        old, new = self.root / "limited", self.root / "recovered"
+        self.source.write_text((self.source.read_text() + "\n\n") * 170)
+        report = import_dump(ROOT, self.source, old, profile="generic-v1", max_records=500)
+        report["status"] = "importing"
+        report.pop("index_sha256", None)
+        (old / "manifest.json").write_text(json.dumps(report))
+        result = recover_dump(ROOT, old, new)
+        self.assertEqual(result["recovery"]["reused_rows"], 500)
+        self.assertEqual(result["counts"], dict(read=510, accepted=510, rejected=0))
+        self.assertEqual(verify_dataset(new)["status"], "passed")
+        db, _ = read_index(new)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute(
+            "SELECT count(distinct locator), count(distinct event_id) FROM events"
+        ).fetchone(), (510, 510))
+        self.assertLess(db.execute(
+            "SELECT count(*) FROM event_rows WHERE raw IS NOT NULL"
+        ).fetchone()[0], 10)
+
+    def test_low_disk_before_write_does_not_count_pending_rows(self):
+        from types import SimpleNamespace
+        with patch("handlers.evidence.shutil.disk_usage", side_effect=[
+            SimpleNamespace(free=100 << 20), SimpleNamespace(free=32 << 20)
+        ]):
+            result = import_dump(ROOT, self.source, self.root / "small", profile="generic-v1")
+        self.assertEqual(result["status"], "needs_verification")
+        self.assertEqual(result["resource_limit"]["resource"], "minimum_free_disk_bytes")
+        self.assertEqual(result["counts"]["accepted"], 0)
+
+    def test_interrupted_recovery_can_resume_again(self):
+        def interrupt(message):
+            if "1000 records read" in message:
+                raise KeyboardInterrupt
+
+        self.source.write_text((self.source.read_text() + "\n") * 334)
+        old, middle, final = (self.root / name for name in ("old", "middle", "final"))
+        import_dump(ROOT, self.source, old, profile="generic-v1", max_records=501)
+        result = recover_dump(ROOT, old, middle, progress=interrupt)
+        self.assertEqual(result["status"], "interrupted")
+        self.assertEqual(result["recovery"]["reused_rows"], 501)
+        self.assertEqual(result["counts"]["accepted"], 1000)
+        self.assertEqual(verify_dataset(middle)["status"], "failed")
+        result = recover_dump(ROOT, middle, final)
+        self.assertEqual(result["recovery"]["reused_rows"], 1000)
+        self.assertEqual(result["counts"]["accepted"], 1002)
+        self.assertEqual(verify_dataset(final)["status"], "passed")
+
+    def test_recovery_reindexes_gzip_and_rejected_lines(self):
+        import gzip
+
+        raw = self.source.read_bytes() + b"\n"
+        for name, data, rejected in (
+            ("sample.jsonl.gz", gzip.compress(raw), 0),
+            ("sample.ndjson", b"broken\n" + raw, 1),
+        ):
+            with self.subTest(name=name):
+                source = self.root / name
+                source.write_bytes(data)
+                old = self.root / (name + "-limited")
+                new = self.root / (name + "-recovered")
+                import_dump(ROOT, source, old, profile="generic-v1", max_records=2)
+                result = recover_dump(ROOT, old, new)
+                self.assertNotIn("reused_rows", result["recovery"])
+                self.assertEqual(result["counts"]["accepted"], 3)
+                self.assertEqual(result["counts"]["rejected"], rejected)
+                self.assertEqual(verify_dataset(new)["status"], "passed")
 
     def test_exact_record_limit_is_complete(self):
         report = import_dump(
@@ -106,6 +195,68 @@ class CapacityTests(unittest.TestCase):
         return supervise(
             [sys.executable, "-B", "-c", script], self.root / name, **budgets
         )
+
+    def test_transient_log_lock(self):
+        for code in (32, 33):
+            locked = PermissionError("locked")
+            setattr(locked, "winerror", code)
+            cleanup = Mock(side_effect=[locked, locked, None])
+            with patch("handlers.process_control.time.sleep") as wait:
+                process_control.retry_sharing_violation(cleanup)
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual(cleanup.call_count, 3)
+
+    def test_persistent_log_lock(self):
+        for code, attempts in ((32, 7), (33, 7), (5, 1)):
+            locked = PermissionError("locked")
+            setattr(locked, "winerror", code)
+            cleanup = Mock(side_effect=locked)
+            with patch("handlers.process_control.time.sleep") as wait:
+                with self.assertRaises(PermissionError) as error:
+                    process_control.retry_sharing_violation(cleanup)
+            self.assertIs(error.exception, locked)
+            self.assertEqual(wait.call_count, attempts - 1)
+            self.assertEqual(cleanup.call_count, attempts)
+
+    def test_tree_stop_failure_is_visible(self):
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        with (
+            patch.object(process_control.sys, "platform", "win32"),
+            patch.object(process_control.subprocess, "run", return_value=Mock(returncode=1)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "tree termination"):
+                process_control.finish_worker(process)
+        process.kill.assert_called_once()
+        process.wait.assert_called_once_with(timeout=15)
+
+    def test_worker_logs_closed_before_reap(self):
+        handles = []
+        popen = subprocess.Popen
+
+        def start(*args, **kwargs):
+            handles.extend([kwargs["stdout"], kwargs["stderr"]])
+            return popen(*args, **kwargs)
+
+        def finish(proc, *logs):
+            self.assertTrue(all(stream.closed for stream in handles))
+            return process_control.finish_worker(proc, *logs)
+
+        with (
+            patch("handlers.capacity_acceptance.subprocess.Popen", side_effect=start),
+            patch("handlers.capacity_acceptance.finish_worker", side_effect=finish) as stop,
+        ):
+            result = self.supervise("import sys; print('kept', file=sys.stderr)")
+        stop.assert_called_once()
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual((self.root / "worker/stderr.txt").read_text().strip(), "kept")
+
+    def test_stop_error_preserves_diagnostics(self):
+        with patch("handlers.capacity_acceptance.finish_worker", side_effect=RuntimeError("locked log")):
+            result = self.supervise("pass")
+        self.assertEqual(result["status"], "error")
+        self.assertIn("locked log", result["reason"])
+        self.assertEqual(json.loads((self.root / "worker/supervisor.json").read_bytes()), result)
 
     def test_worker_success_and_exit_failure(self):
         passed = self.supervise("import time; time.sleep(0.5)")

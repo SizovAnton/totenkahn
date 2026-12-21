@@ -221,3 +221,48 @@ __marimo__/
 # Generated CI evidence and candidate exports
 ci-results/
 delivery/
+
+# Local configuration, captured events and generated reports
+/config/config.json
+/reports/
+/runs/
+/correlation-check/
+/events.xml
+/log.csv
+/[0-9]*_[0-9]*.csv
+/report-library.json
+/observations/
+/executors/
+/store/
+/data/
+/results/
+/cache/
+/certs/
+/issuer/
+/to-server*.zip
+/review-*.zip
+/review-*.json
+*.evtx
+*.sqlite
+*.sqlite-*
+*.dmp
+*.package
+
+# Local credentials and signing material
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.pair
+*.jks
+*.kdbx
+*.csr
+
+# Native build products
+/native/*.dll
+/native/*.obj
+/native/*.pdb
+/native/*.lib
+/native/*.exp

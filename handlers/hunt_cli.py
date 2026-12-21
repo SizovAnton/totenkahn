@@ -1,7 +1,5 @@
 from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result
-import argparse
-import json
 from pathlib import Path
 import sys
 from uuid import uuid4
@@ -74,6 +72,9 @@ def dispatch(arguments):
     scope.add_argument("--after", type=int, default=0)
     scope.add_argument("--json", action="store_true")
     args = parser.parse_args(arguments[1:])
+    from handlers.access import local
+
+    local("hunt", args)
 
     if args.action == "scope":
         value = (

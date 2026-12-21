@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from collections import Counter
 from datetime import datetime, timedelta
 from html import escape
@@ -42,14 +43,8 @@ def scalar(value):
 
 
 def keys(value, allowed, required, name):
-    if (
-        not isinstance(value, dict)
-        or set(value) - allowed
-        or not required <= set(value)
-    ):
-        raise ValueError(
-            f"Invalid {name} keys; required: {', '.join(sorted(required))}"
-        )
+    if not isinstance(value, dict) or set(value) - allowed or not required <= set(value):
+        raise ValueError(f"Invalid {name} keys; required: {', '.join(sorted(required))}")
 
 
 def validate_contract(value, labels):
@@ -69,9 +64,7 @@ def validate_contract(value, labels):
     if not isinstance(hosts, list) or not hosts or not isinstance(collections, list):
         raise ValueError("Contract requires hosts and collections arrays")
     declared_labels = {
-        c["attachment"]
-        for c in collections
-        if isinstance(c, dict) and text(c.get("attachment"))
+        c["attachment"] for c in collections if isinstance(c, dict) and text(c.get("attachment"))
     }
     selector_labels = set(labels) | declared_labels
     identities = set()
@@ -98,14 +91,8 @@ def validate_contract(value, labels):
                 raise ValueError(
                     "Host selector requires an attached or declared collection label and evidence description"
                 )
-            if (
-                not isinstance(fields, dict)
-                or not fields
-                or set(fields) - IDENTITY_FIELDS
-            ):
-                raise ValueError(
-                    "Host selector fields must use host, host_id or host_domain"
-                )
+            if not isinstance(fields, dict) or not fields or set(fields) - IDENTITY_FIELDS:
+                raise ValueError("Host selector fields must use host, host_id or host_domain")
             if not all(text(item) for item in fields.values()):
                 raise ValueError("Host selector values must be nonempty strings")
         clock = host.get("clock")
@@ -123,9 +110,7 @@ def validate_contract(value, labels):
                     or not math.isfinite(number)
                     or abs(number) > 86400
                 ):
-                    raise ValueError(
-                        "Clock values must be finite seconds within one day"
-                    )
+                    raise ValueError("Clock values must be finite seconds within one day")
             if clock["uncertainty_seconds"] < 0 or not text(clock["evidence"]):
                 raise ValueError(
                     "Clock uncertainty must be nonnegative and supported by an evidence description"
@@ -155,15 +140,8 @@ def validate_contract(value, labels):
             )
         bounds = [parse_time(collection[k]) for k in ("start", "end")]
         start, end = bounds[0][0], bounds[1][0]
-        if (
-            start is None
-            or end is None
-            or any(issue for _, issue in bounds)
-            or start > end
-        ):
-            raise ValueError(
-                "Collection bounds require an ordered ISO-8601 interval with timezone"
-            )
+        if start is None or end is None or any(issue for _, issue in bounds) or start > end:
+            raise ValueError("Collection bounds require an ordered ISO-8601 interval with timezone")
         expected = collection["expected_hosts"]
         if (
             not isinstance(expected, list)
@@ -186,18 +164,13 @@ def validate_contract(value, labels):
         ):
             raise ValueError("Collection errors must be an array of nonempty strings")
     required_fields = value.get("required_fields", ["host", "timestamp"])
-    if not isinstance(required_fields, list) or any(
-        f not in FIELDS for f in required_fields
-    ):
+    if not isinstance(required_fields, list) or any(f not in FIELDS for f in required_fields):
         raise ValueError("required_fields must list supported normalized fields")
     return value
 
 
 def usable(event, mapping, field):
-    return (
-        scalar(event.get(field))
-        and mapping.get(field, {}).get("state") not in BAD_STATES
-    )
+    return scalar(event.get(field)) and mapping.get(field, {}).get("state") not in BAD_STATES
 
 
 def resolve_host(event, mapping, label, contract):
@@ -238,9 +211,7 @@ def event_time(event, host):
         "clock": clock,
     }
     if observed and clock:
-        moment = datetime.fromisoformat(observed) - timedelta(
-            seconds=clock["offset_seconds"]
-        )
+        moment = datetime.fromisoformat(observed) - timedelta(seconds=clock["offset_seconds"])
         spread = timedelta(seconds=clock["uncertainty_seconds"])
         result.update(
             status="bounded_by_declaration",
@@ -316,8 +287,14 @@ def write_reports(output, report):
     (output / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    body = "<h1>Multi-host evidence assessment</h1><p>Integrity, identity, coverage and clock assumptions. This is not a detection or causality verdict.</p>"
-    body += '<p><a href="records.jsonl">Complete record evidence (JSONL)</a> | <a href="report.json">Complete report (JSON)</a></p>'
+    body = (
+        '<h1>Multi-host evidence assessment</h1><p>Integrity, identity, coverage and clock '
+        'assumptions. This is not a detection or causality verdict.</p>'
+    )
+    body += (
+        '<p><a href="records.jsonl">Complete record evidence (JSONL)</a> | <a '
+        'href="report.json">Complete report (JSON)</a></p>'
+    )
     pages = []
     batch = []
 
@@ -344,13 +321,13 @@ def write_reports(output, report):
                 )
             content += "<details><summary>Original normalized fields, mapping and import warnings</summary>"
             content += (
-                render_value(
-                    {key: item[key] for key in ("event", "mapping", "warnings")}
-                )
+                render_value({key: item[key] for key in ("event", "mapping", "warnings")})
                 + "</details></article>"
             )
         (output / name).write_text(
-            '<!doctype html><meta charset="utf-8"><title>Record evidence</title><style>'
+            '<!doctype html><meta charset="utf-8">'
+            + STATIC_POLICY
+            + '<title>Record evidence</title><style>'
             + STYLE
             + "</style>"
             + content,
@@ -369,15 +346,14 @@ def write_reports(output, report):
             write_page(batch, len(pages) + 1)
     body += (
         "<h2>Record evidence pages</h2><p>"
-        + " | ".join(
-            '<a href="' + page + '">' + str(i) + "</a>"
-            for i, page in enumerate(pages, 1)
-        )
+        + " | ".join('<a href="' + page + '">' + str(i) + "</a>" for i, page in enumerate(pages, 1))
         + "</p>"
     )
     body += render_value(report)
     (output / "report.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Evidence assessment</title><style>'
+        '<!doctype html><meta charset="utf-8">'
+        + STATIC_POLICY
+        + '<title>Evidence assessment</title><style>'
         + STYLE
         + "</style>"
         + body,
@@ -390,9 +366,7 @@ def assess_case(root, output, contract=None, progress=None):
     if output.is_relative_to(root) or root.is_relative_to(output):
         raise ValueError("Assessment output must be separate from the case")
     contract_value = (
-        DECODER.decode(Path(contract).read_text(encoding="utf-8-sig"))
-        if contract
-        else None
+        DECODER.decode(Path(contract).read_text(encoding="utf-8-sig")) if contract else None
     )
     with case_lock(root):
         verification = verify_case(root)
@@ -403,15 +377,16 @@ def assess_case(root, output, contract=None, progress=None):
         snapshot = (root / "case.json").read_bytes()
         (output / "case-snapshot.json").write_bytes(snapshot)
         if contract_value is not None:
-            (output / "contract.json").write_text(
-                canonical(contract_value), encoding="utf-8"
-            )
+            (output / "contract.json").write_text(canonical(contract_value), encoding="utf-8")
         report = {
             "schema_version": 1,
             "status": "error",
             "case_id": case["case_id"],
             "created_at": utc_now(),
-            "scope": "Assessment of supplied evidence against operator declarations; not proof of complete collection, detection or causality",
+            "scope": (
+                'Assessment of supplied evidence against operator declarations; not proof of '
+                'complete collection, detection or causality'
+            ),
             "case_sha256": file_hash(root / "case.json"),
             "contract_provided": contract_value is not None,
             "counts": {
@@ -428,19 +403,23 @@ def assess_case(root, output, contract=None, progress=None):
             "duplicates": [],
             "identity_conflicts": [],
             "issues": [],
-            "duplicate_policy": "Retain every occurrence. Duplicate candidates do not prove the same activity. Counts are occurrences, not distinct actions.",
+            "duplicate_policy": (
+                'Retain every occurrence. Duplicate candidates do not prove the same activity. '
+                'Counts are occurrences, not distinct actions.'
+            ),
             "limitations": verification["limitations"],
         }
         hosts = {h["id"]: h for h in (contract_value or {}).get("hosts", [])}
-        collections = {
-            c["attachment"]: c for c in (contract_value or {}).get("collections", [])
-        }
+        collections = {c["attachment"]: c for c in (contract_value or {}).get("collections", [])}
         host_counts = Counter()
         stable_host_ids = {}
         index = sqlite3.connect(output / "assessment.sqlite")
         try:
             index.execute(
-                "CREATE TABLE records(ordinal INTEGER PRIMARY KEY, source_key TEXT, content_key TEXT, native_key TEXT, reference TEXT)"
+                (
+                    'CREATE TABLE records(ordinal INTEGER PRIMARY KEY, source_key TEXT, '
+                    'content_key TEXT, native_key TEXT, reference TEXT)'
+                )
             )
             with (output / "records.jsonl").open("w", encoding="utf-8") as records:
                 for attachment in case["attachments"]:
@@ -464,16 +443,10 @@ def assess_case(root, output, contract=None, progress=None):
                         "mapping_profiles": [],
                         "status": "needs_verification",
                     }
-                    profiles = {
-                        canonical(s.get("profile")) for s in saved["sources"].values()
-                    }
-                    summary["mapping_profiles"] = [
-                        json.loads(p) for p in sorted(profiles)
-                    ]
+                    profiles = {canonical(s.get("profile")) for s in saved["sources"].values()}
+                    summary["mapping_profiles"] = [json.loads(p) for p in sorted(profiles)]
                     observed_hosts = set()
-                    required = (contract_value or {}).get(
-                        "required_fields", ["host", "timestamp"]
-                    )
+                    required = (contract_value or {}).get("required_fields", ["host", "timestamp"])
                     try:
                         for row in selected_rows(connection, selection, saved):
                             event, mapping = json.loads(row[4]), json.loads(row[7])
@@ -489,20 +462,16 @@ def assess_case(root, output, contract=None, progress=None):
                             }
                             source = saved["sources"][row[2]]
                             reference["source_sha256"] = source["sha256"]
-                            identity = resolve_host(
-                                event, mapping, label, contract_value
-                            )
+                            identity = resolve_host(event, mapping, label, contract_value)
                             host_id = identity["host_id"]
                             if host_id:
                                 observed_hosts.add(host_id)
                                 host_counts[host_id] += 1
                                 if usable(event, mapping, "host_id"):
-                                    namespace = (
-                                        declaration["source"] if declaration else label
+                                    namespace = declaration["source"] if declaration else label
+                                    stable_host_ids.setdefault((namespace, host_id), set()).add(
+                                        str(event["host_id"])
                                     )
-                                    stable_host_ids.setdefault(
-                                        (namespace, host_id), set()
-                                    ).add(str(event["host_id"]))
                             else:
                                 report["counts"][
                                     (
@@ -533,8 +502,7 @@ def assess_case(root, output, contract=None, progress=None):
                             report["counts"]["mapping_issues"] += int(bool(issues))
                             if declaration and timing["observed_utc"]:
                                 start, end = (
-                                    parse_time(declaration[k])[0]
-                                    for k in ("start", "end")
+                                    parse_time(declaration[k])[0] for k in ("start", "end")
                                 )
                                 if not start <= timing["observed_utc"] <= end:
                                     issues.append("outside_declared_export_window")
@@ -561,9 +529,7 @@ def assess_case(root, output, contract=None, progress=None):
                                 )
                                 else None
                             )
-                            process = process_identity(
-                                event, mapping, host_id, namespace
-                            )
+                            process = process_identity(event, mapping, host_id, namespace)
                             record = {
                                 "reference": reference,
                                 "host_identity": identity,
@@ -571,10 +537,8 @@ def assess_case(root, output, contract=None, progress=None):
                                 "process_identity": process,
                                 "user": {
                                     "name": event.get("user"),
-                                    "domain": event.get("user_domain")
-                                    or event.get("actor_domain"),
-                                    "id": event.get("user_id")
-                                    or event.get("actor_sid"),
+                                    "domain": event.get("user_domain") or event.get("actor_domain"),
+                                    "id": event.get("user_id") or event.get("actor_sid"),
                                     "scope": "Observed fields; usernames are not merged across hosts or domains",
                                 },
                                 "mapping": mapping,
@@ -618,9 +582,7 @@ def assess_case(root, output, contract=None, progress=None):
                         if total is None:
                             summary["issues"].append("source_total_unknown")
                         elif total != manifest["counts"]["read"]:
-                            summary["issues"].append(
-                                "source_total_differs_from_imported_count"
-                            )
+                            summary["issues"].append("source_total_differs_from_imported_count")
                         limit = declaration["record_limit"]
                         if limit is not None and manifest["counts"]["read"] >= limit:
                             summary["issues"].append("record_limit_reached")
@@ -636,9 +598,7 @@ def assess_case(root, output, contract=None, progress=None):
                     if not summary["records"]:
                         summary["issues"].append("empty_evidence")
                     summary["status"] = (
-                        "needs_verification"
-                        if summary["issues"]
-                        else "declaration_consistent"
+                        "needs_verification" if summary["issues"] else "declaration_consistent"
                     )
                     report["collections"].append(summary)
             index.commit()
@@ -712,16 +672,12 @@ def assess_case(root, output, contract=None, progress=None):
             if any(c["issues"] for c in report["collections"]):
                 report["issues"].append("collection_coverage_needs_review")
             if any(d["groups"] for d in report["duplicates"]):
-                report["issues"].append(
-                    "duplicate_candidates_require_review_no_records_removed"
-                )
+                report["issues"].append("duplicate_candidates_require_review_no_records_removed")
             verify_case(root)
             if snapshot != (root / "case.json").read_bytes():
                 raise ValueError("Case changed during assessment")
             report["status"] = (
-                "needs_verification"
-                if report["issues"] or report["limitations"]
-                else "passed"
+                "needs_verification" if report["issues"] or report["limitations"] else "passed"
             )
         except KeyboardInterrupt:
             report.update(
@@ -729,9 +685,7 @@ def assess_case(root, output, contract=None, progress=None):
                 reason="Assessment interrupted; retained records are incomplete",
             )
         except Exception as exc:
-            report.update(
-                status="error", reason=str(exc), error_type=type(exc).__name__
-            )
+            report.update(status="error", reason=str(exc), error_type=type(exc).__name__)
         finally:
             index.close()
             report["finished_at"] = utc_now()

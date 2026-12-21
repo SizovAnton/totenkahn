@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from html import escape
 from reporting.dump_report import STYLE
 from reporting.html_report import render_value
@@ -6,7 +7,7 @@ from reporting.explanation import render_explanation
 
 def build_finding_report(report):
     html = (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Finding regression</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Finding regression</title>'
         + STYLE
         + "<body><h1>Reviewed findings: baseline vs candidate</h1>"
     )

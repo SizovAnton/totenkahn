@@ -1,6 +1,6 @@
 # Totenkahn v1 contract and acceptance ledger
 
-This contract defines the seven-stage v1 scope. It distinguishes implemented behavior, local checks and target acceptance. Development takes place on `develop/v1.0`. The development package is 0.1.1; this document does not publish v1.0 or replace accepted v0.1.0 artifacts.
+This contract defines the seven-stage v1 scope. It distinguishes implemented behavior, local checks and target acceptance. Development takes place on `develop/v1.0`. The [1.0.0 candidate](RELEASE_NOTES_v1.0.0.md) awaits final Windows acceptance. Preserve the accepted v0.1.0 artifacts separately.
 
 ## Product boundary
 

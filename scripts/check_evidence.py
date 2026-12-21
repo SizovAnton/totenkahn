@@ -11,12 +11,149 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from handlers.evidence import import_dump, inspect_dataset, verify_dataset, list_issues
-from handlers.dump_readers import JsonStream, json_records
+from handlers.dump_readers import JsonStream
 
 XML = '<Events><Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Synthetic"/><EventID>4688</EventID><EventRecordID>7</EventRecordID><TimeCreated SystemTime="2026-11-18T10:00:00Z"/><Channel>Security</Channel><Computer>fixture-host</Computer></System><EventData><Data Name="CommandLine">example.exe</Data><Data Name="Repeated">a</Data><Data Name="Repeated">b</Data></EventData></Event></Events>'
 
 
 class EvidenceTests(unittest.TestCase):
+
+    def test_batch_limit_preserves_occurrences_and_rejections(self):
+        line = self.source.read_text()
+        self.source.write_text(line * 498 + "broken\n" + line * 10)
+        report = self.run_import(max_records=503)
+        self.assertEqual(report["counts"], dict(read=503, accepted=502, rejected=1))
+        db = sqlite3.connect(self.output / "index.sqlite")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute(
+            "SELECT count(*), count(distinct event_id), count(distinct locator), "
+            "count(distinct normalized), count(distinct fingerprint), max(ordinal) FROM events"
+        ).fetchone(), (502, 502, 502, 1, 1, 503))
+        self.assertEqual(db.execute("SELECT ordinal FROM issues").fetchall(), [(499,)])
+
+    def test_interruption_flushes_pending_rows(self):
+        def interrupted():
+            yield {"record": self.event, "raw": json.dumps(self.event), "locator": {"line": 1}}
+            raise KeyboardInterrupt
+
+        with patch("handlers.evidence.json_records", return_value=interrupted()):
+            report = self.run_import()
+        self.assertEqual(report["status"], "interrupted")
+        self.assertEqual(report["counts"]["accepted"], 1)
+        db = sqlite3.connect(self.output / "index.sqlite")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT ordinal FROM events").fetchall(), [(1,)])
+
+    def test_batch_shrink_and_partial_write(self):
+        from types import SimpleNamespace
+        from handlers.evidence import EventBatch
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE event_rows (id INTEGER PRIMARY KEY, n UNIQUE, " +
+                   ",".join(f"v{i}" for i in range(14)) + ")")
+        budget = SimpleNamespace(batch=65536)
+        entry, counts = dict(accepted=0), dict(accepted=0)
+        batch = EventBatch(db, budget, entry, counts)
+        batch.append((1,) * 14)
+        self.assertEqual(counts["accepted"], 0)
+        budget.batch = 1
+        batch.append((2,) * 14)
+        self.assertEqual(counts["accepted"], 2)
+        budget.batch = 65536
+        batch.append((3,) * 14)
+        batch.append((1,) * 14)
+        with self.assertRaises(sqlite3.IntegrityError):
+            batch.flush()
+        batch.close()
+        self.assertEqual(entry, counts)
+        self.assertEqual(counts["accepted"], 3)
+
+    def test_legacy_index_is_readable_without_migration(self):
+        from handlers.evidence import LEGACY_SCHEMA, file_hash
+        from contextlib import closing
+
+        report = self.run_import()
+        path = self.output / "index.sqlite"
+        legacy = self.root / "legacy.sqlite"
+        with closing(sqlite3.connect(path)) as current, closing(sqlite3.connect(legacy)) as old:
+            old.executescript(LEGACY_SCHEMA)
+            for name in ("sources", "events"):
+                row = current.execute(f"SELECT * FROM {name}").fetchone()
+                old.execute(f"INSERT INTO {name} VALUES ({','.join('?' for _ in row)})", row)
+            old.commit()
+        legacy.replace(path)
+        report["index_sha256"] = file_hash(path)
+        (self.output / "manifest.json").write_text(json.dumps(report))
+        self.assertEqual(verify_dataset(self.output)["status"], "passed")
+        self.assertEqual(file_hash(path), report["index_sha256"])
+
+    def test_empty_index_never_passes(self):
+        import hashlib
+
+        self.output.mkdir()
+        (self.output / "index.sqlite").touch()
+        manifest = dict(
+            schema_version=1,
+            status="passed",
+            files=[],
+            index_sha256=hashlib.sha256(b"").hexdigest(),
+        )
+        (self.output / "manifest.json").write_text(json.dumps(manifest))
+        self.assertEqual(verify_dataset(self.output)["status"], "failed")
+
+    def test_rehashed_inconsistent_index(self):
+        import sqlite3
+        from handlers.evidence import file_hash
+
+        for i, sql in enumerate(
+            (
+                "PRAGMA user_version=9",
+                "DROP TABLE issues",
+                "UPDATE event_rows SET row_id=12",
+                "UPDATE event_rows SET payload_id=42",
+                "UPDATE event_rows SET mapping='{}'",
+                "UPDATE event_rows SET raw='{}'",
+                "UPDATE event_rows SET locator='{}'",
+                "UPDATE event_rows SET mapping=json_set(mapping, '$.host.state', 'missing')",
+                "UPDATE event_rows SET host='changed'",
+                "UPDATE event_rows SET ordinal=42",
+                "UPDATE sources SET size=1",
+                "UPDATE event_rows SET file_id='missing'",
+                "DELETE FROM event_rows",
+                "UPDATE event_rows SET normalized='{}'",
+                "INSERT INTO issues VALUES ('missing',1,'{}','unexpected')",
+            )
+        ):
+            with self.subTest(sql=sql):
+                output = self.root / str(i)
+                report = self.run_import(output=output)
+                path = output / "index.sqlite"
+                db = sqlite3.connect(path)
+                try:
+                    db.execute(sql)
+                    db.commit()
+                finally:
+                    db.close()
+                report["index_sha256"] = file_hash(path)
+                (output / "manifest.json").write_text(json.dumps(report))
+                self.assertEqual(verify_dataset(output)["status"], "failed")
+
+    def test_manifest_inconsistencies(self):
+        report = self.run_import()
+        for change in (
+            dict(files=[]),
+            dict(files=report["files"] * 2),
+            dict(counts={"read": 0, "accepted": 0, "rejected": 0}),
+            dict(schema_version=True),
+            dict(quality={"events": 0}),
+            dict(files=[dict(report["files"][0], profile_sha256="a" * 64)]),
+        ):
+            with self.subTest(keys=list(change)):
+                (self.output / "manifest.json").write_text(
+                    json.dumps(dict(report, **change))
+                )
+                self.assertEqual(verify_dataset(self.output)["status"], "failed")
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="totenkahn-evidence-test-")
@@ -60,6 +197,21 @@ class EvidenceTests(unittest.TestCase):
             inspect_dataset(other, row_id=1)["items"][0]["event_id"],
         )
 
+    def test_rejected_line_locator_must_match_original(self):
+        from handlers.evidence import file_hash
+        from contextlib import closing
+
+        self.source.write_text("invalid\n\n" + self.source.read_text())
+        report = self.run_import()
+        self.assertEqual(verify_dataset(self.output)["status"], "passed")
+        index = self.output / "index.sqlite"
+        with closing(sqlite3.connect(index)) as db:
+            db.execute("UPDATE issues SET locator='{}'")
+            db.commit()
+        report["index_sha256"] = file_hash(index)
+        (self.output / "manifest.json").write_text(json.dumps(report))
+        self.assertEqual(verify_dataset(self.output)["status"], "failed")
+
     def test_bad_jsonl_record_does_not_skip_valid_following_records(self):
         self.source.write_text(json.dumps(self.event) + "\nnot-json\n" + json.dumps(self.event))
         report = self.run_import()
@@ -68,6 +220,17 @@ class EvidenceTests(unittest.TestCase):
         issue = list_issues(self.output)["items"][0]
         self.assertEqual(issue["locator"]["line"], 2)
         self.assertEqual(report["quality"]["possible_duplicate_occurrences"], 1)
+
+    def test_partial_integrity_and_cli_coverage(self):
+        self.source.write_text(json.dumps(self.event) + "\ninvalid")
+        self.run_import()
+        self.assertEqual(verify_dataset(self.output)["status"], "passed")
+        result = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "main.py"), "dump", "verify", str(self.output), "--json"],
+            capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 3, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["status"], "needs_verification")
 
     def test_no_timezone_is_not_assumed_utc(self):
         self.event["timestamp"] = "2026-11-18T10:00:00"

@@ -8,7 +8,6 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import shutil
 from handlers.component_inventory import utc_now
 from handlers.dump_readers import DECODER
 from handlers.evidence_normalization import field_state
@@ -20,7 +19,7 @@ from handlers.evidence_selection import (
     pointer,
 )
 from handlers.events import config_handler
-from handlers.file_handlers import load_configuration, load_sigma_rule
+from handlers.file_handlers import load_configuration, load_sigma_rule, read_rule_bytes
 from handlers.matching import report_handler, validate_rule, value_supported
 from reporting.dump_report import EventPages, write_summary
 
@@ -104,14 +103,16 @@ def bridge_event(row, source_file, mapping, configuration, requirements, decoded
         or source_file.get("profile", {}).get("raw_format") == "windows_xml"
     )
 
-    if windows_source:
+    splunk = source_file.get("profile", {}).get("id")
+    confirmed = splunk in ("splunk-windows-security-v1", "splunk-sysmon-v1") and event.get("source_profile") == splunk
+    if windows_source or confirmed:
         source = config_handler(
             event.get("channel"),
             event.get("provider"),
             configuration,
             event.get("event_id"),
         )
-        source_basis = "Windows XML plus snapshotted source configuration"
+        source_basis = ("Splunk channel, provider and event code" if confirmed else "Windows XML") + " plus snapshotted source configuration"
     else:
         source = {"product": None, "service": None, "category": None}
 
@@ -135,6 +136,9 @@ def bridge_event(row, source_file, mapping, configuration, requirements, decoded
             path, basis = ("/event_id", "canonical_event_id")
         elif name in ALIASES:
             path, basis = ("/" + ALIASES[name], "canonical_import_mapping")
+        elif splunk in ("splunk-windows-security-v1", "splunk-sysmon-v1") and name in ("Image", "ParentImage", "ParentUser"):
+            path = "/" + {"Image": "image", "ParentImage": "parent_image", "ParentUser": "parent_user"}[name]
+            basis = "canonical_import_mapping"
         elif windows_source:
             path, basis = (
                 (
@@ -477,7 +481,7 @@ class RuleStream:
         output.mkdir()
         rule, snapshot = load_sigma_rule(rule_path, with_snapshot=True)
         result["rule"] = snapshot
-        rule_bytes = Path(rule_path).read_bytes()
+        rule_bytes = read_rule_bytes(rule_path)
 
         if sha256(rule_bytes).hexdigest() != snapshot["sha256"]:
             raise ValueError("Rule changed during snapshot")
@@ -628,7 +632,16 @@ def explain_row(output, rule_number, row_id):
     raise ValueError("Row is outside the saved selection")
 
 
-def run_group(connection, selection, saved, streams, mapping, configuration, progress):
+def run_group(
+    connection,
+    selection,
+    saved,
+    streams,
+    mapping,
+    configuration,
+    progress,
+    workload=None,
+):
     started = time.monotonic()
     try:
         with ExitStack() as stack:
@@ -644,6 +657,8 @@ def run_group(connection, selection, saved, streams, mapping, configuration, pro
                 for number, row in enumerate(
                     selected_rows(connection, selection, saved), 1
                 ):
+                    if workload:
+                        workload.check()
                     decoded = json.loads(row[4]), json.loads(row[7])
                     cache = {}
                     for stream in active.copy():
@@ -694,6 +709,7 @@ def analyze_dump(
     progress=None,
     preflight_only=False,
     report_level="full",
+    columns=None,
 ):
     if report_level not in ("full", "matches", "summary"):
         raise ValueError("Invalid report level")
@@ -745,7 +761,10 @@ def analyze_dump(
     if not paths:
         raise ValueError("No YAML rules found")
 
-    output.mkdir(parents=True, exist_ok=False)
+    workload = columns.workload if columns else None
+    if workload:
+        workload.bind(output)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
     report = {
         "schema_version": 1,
         "status": "error",
@@ -774,29 +793,42 @@ def analyze_dump(
         local_selection = output / "selection"
 
         if selection is None:
-            saved = create_selection(dataset, local_selection, filters or {})
+            saved = create_selection(dataset, local_selection, filters or {}, columns)
         else:
-            saved = load_selection(dataset, selection)
+            saved = load_selection(dataset, selection, workload)
             local_selection.mkdir()
-            shutil.copy2(
-                Path(selection) / "selection.json", local_selection / "selection.json"
-            )
-            shutil.copy2(
-                Path(selection) / "members.jsonl", local_selection / "members.jsonl"
-            )
-            load_selection(dataset, local_selection)
+            for name in ("members.jsonl", "selection.json"):
+                source = Path(selection) / name
+                if workload:
+                    workload.before_copy(source.stat().st_size)
+                with source.open("rb") as reader, (local_selection / name).open(
+                    "xb"
+                ) as writer:
+                    while chunk := reader.read(1024 * 1024):
+                        if workload:
+                            workload.check()
+                        writer.write(chunk)
+            load_selection(dataset, local_selection, workload)
 
         report["selection"] = saved
-        report["rule_batch_size"] = 16
+        report["rule_batch_size"] = 0
+        report["rule_groups"] = []
         report["selection_manifest_sha256"] = file_hash(
             local_selection / "selection.json"
         )
         connection, _ = read_index(dataset)
 
-        for offset in range(0, len(paths), 16):
+        offset = 0
+        while offset < len(paths):
+            if workload:
+                workload.check()
+            group_size = min(16, max(1, workload.batch // 524288)) if workload else 16
+            report["rule_batch_size"] = max(group_size, report["rule_batch_size"])
             streams = [
                 RuleStream(path, output / f"rule-{i:04d}", report_level, preflight_only)
-                for i, path in enumerate(paths[offset : offset + 16], offset + 1)
+                for i, path in enumerate(
+                    paths[offset : offset + group_size], offset + 1
+                )
             ]
             if progress:
                 progress(
@@ -810,8 +842,13 @@ def analyze_dump(
                 mapping,
                 configuration,
                 progress,
+                workload,
             )
+            report["rule_groups"].append(len(streams))
+            offset += len(streams)
             report["rules"].extend(stream.result for stream in streams)
+            if workload:
+                workload.check(force=True)
             if any(stream.result["status"] == "interrupted" for stream in streams):
                 break
 
@@ -835,7 +872,10 @@ def analyze_dump(
                 )
             )
         )
-        load_selection(dataset, local_selection)
+        if report["status"] != "interrupted":
+            load_selection(dataset, local_selection, workload)
+            if workload:
+                workload.check(force=True)
     except KeyboardInterrupt:
         report.update(status="interrupted", reason="Analysis interrupted")
     except Exception as exc:
@@ -844,13 +884,23 @@ def analyze_dump(
         if connection is not None:
             connection.close()
 
+        if workload:
+            report["resources"] = workload.summary()
+            if workload.stop:
+                report.update(
+                    status="needs_verification",
+                    coverage="incomplete",
+                    reason=str(workload.stop),
+                )
         report["finished_at"] = utc_now()
         write_summary(report, output)
 
     return report
 
 
-def estimate_analysis(project, dataset, rule, rules_dir, mapping_path, level):
+def estimate_analysis(
+    project, dataset, rule, rules_dir, mapping_path, level, columns=None
+):
     import tempfile
     from handlers.resource_budget import directory_bytes, process_rss
 
@@ -878,7 +928,10 @@ def estimate_analysis(project, dataset, rule, rules_dir, mapping_path, level):
             filters={"rows": ids},
             mapping_path=mapping_path,
             report_level=level,
+            columns=columns,
         )
+        if columns and columns.workload and columns.workload.stop:
+            raise columns.workload.stop
         if report["status"] not in {"passed", "needs_verification"}:
             if report["status"] == "interrupted":
                 raise KeyboardInterrupt

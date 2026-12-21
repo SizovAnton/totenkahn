@@ -1,7 +1,5 @@
 from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result
-import argparse
-import json
 from pathlib import Path
 import re
 import sys
@@ -105,6 +103,9 @@ def dispatch(arguments):
             sub.add_argument("--output", type=Path, required=True)
 
     args = parser.parse_args(arguments[1:])
+    from handlers.access import local
+
+    local("case", args)
     report = {}
 
     if args.action == "create":

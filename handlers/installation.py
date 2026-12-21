@@ -1,5 +1,6 @@
 import json
 import os
+from handlers.file_operations import replace_file
 import shutil
 import stat
 import subprocess
@@ -126,7 +127,7 @@ def save_state(target, state):
             stream.flush()
             os.fsync(stream.fileno())
 
-        os.replace(temporary, destination)
+        replace_file(temporary, destination)
         temporary = None
     finally:
         if temporary is not None:

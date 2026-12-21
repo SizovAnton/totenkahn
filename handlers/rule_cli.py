@@ -23,6 +23,9 @@ def dispatch(arguments):
     )
     matrix.add_argument("--json", action="store_true")
     args = parser.parse_args(arguments[1:])
+    from handlers.access import local
+
+    local("rule", args)
     result = (
         inspect_rule(args.path)
         if args.action == "inspect"
