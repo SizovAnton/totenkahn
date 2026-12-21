@@ -70,7 +70,7 @@ class OperationsTests(unittest.TestCase):
 
     def test_operations_denied_checkpoint_preserves_last_report(self):
         folder = self.root / "ops"
-        target = folder / "report.json"
+        target = folder.resolve() / "report.json"
         replace = os.replace
         attempts = []
 
