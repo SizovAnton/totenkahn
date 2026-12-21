@@ -2,7 +2,7 @@ import hashlib
 import socket
 import ssl
 from urllib.error import HTTPError, URLError
-from http.client import HTTPException
+from http.client import HTTPException, RemoteDisconnected
 import json
 import os
 from handlers.file_operations import replace_file
@@ -129,7 +129,12 @@ class HTTPSRedirectHandler(HTTPRedirectHandler):
 
 
 def obtain_package(
-    package: dict, cache_dir: Path, *, offline: bool = False, timeout_seconds: int = 30
+    package: dict,
+    cache_dir: Path,
+    *,
+    offline: bool = False,
+    timeout_seconds: int = 30,
+    attempts: list | None = None,
 ) -> dict:
     validate_package(package)
 
@@ -163,6 +168,83 @@ def obtain_package(
         )
 
     cache_dir.mkdir(parents=True, exist_ok=True)
+    history = attempts if attempts is not None else []
+    initial = len(history)
+    deadline = time.monotonic() + 300
+    delays = (2, 5)
+    limit = len(delays) + 1
+    for attempt in range(1, limit + 1):
+        print(
+            f"Connecting: {package['component_id']} (attempt {attempt}/{limit})",
+            file=sys.stderr,
+            flush=True,
+        )
+        try:
+            result = _download_once(package, target, timeout_seconds, deadline)
+        except (PackageTransferError, ValueError) as exc:
+            message = str(exc)
+            transient = isinstance(exc, PackageTransferError) and exc.transient
+            history.append({
+                "component_id": package["component_id"],
+                "attempt": attempt,
+                "reason": message,
+            })
+            if not transient or attempt == limit or time.monotonic() + delays[attempt - 1] >= deadline:
+                raise
+            delay = delays[attempt - 1]
+            print(f"{message}. Retrying in {delay}s", file=sys.stderr, flush=True)
+            time.sleep(delay)
+        else:
+            if len(history) > initial:
+                result["failed_attempts"] = history[initial:]
+            return result
+    raise RuntimeError("Unexpected end of package download")
+
+
+class PackageTransferError(OSError):
+    def __init__(self, message, transient):
+        super().__init__(message)
+        self.transient = transient
+
+
+def _network_call(url, operation, *args, **kwargs):
+    try:
+        return operation(*args, **kwargs)
+    except (OSError, HTTPException) as exc:
+        raise PackageTransferError(*_describe_failure(exc, url)) from exc
+
+
+def _describe_failure(exc, url):
+    host = urlsplit(url).hostname
+    if isinstance(exc, HTTPError):
+        exc.close()
+        return f"Package download HTTP {exc.code} from {host}", False
+    if isinstance(exc, ValueError):
+        return str(exc), False
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, ssl.SSLError):
+        category = "TLS verification or negotiation"
+        transient = False
+    elif isinstance(cause, socket.gaierror):
+        category = "DNS resolution"
+        transient = cause.errno in (socket.EAI_AGAIN, 11002)
+    elif isinstance(cause, TimeoutError):
+        category = "transfer timeout"
+        transient = True
+    elif isinstance(cause, (RemoteDisconnected, ConnectionResetError, ConnectionAbortedError)):
+        category = "disconnected"
+        transient = True
+    else:
+        category = "connection"
+        transient = False
+    return f"Package download {category} failed for {host} ({type(cause).__name__})", transient
+
+
+def _download_once(package, target, timeout_seconds, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Package download exceeded its transfer time budget")
+    cache_dir = target.parent
     request = Request(
         package["url"],
         headers={"User-Agent": "TOTENKAHN-PackageFetcher/1", "Accept-Encoding": "identity"},
@@ -171,9 +253,9 @@ def obtain_package(
     temporary_path = None
 
     try:
-        print(f"Connecting: {package['component_id']}", file=sys.stderr, flush=True)
-
-        with opener.open(request, timeout=timeout_seconds) as response:
+        with _network_call(
+            package["url"], opener.open, request, timeout=min(timeout_seconds, remaining)
+        ) as response:
             if response.getcode() != 200:
                 raise ValueError("Package server did not return HTTP 200")
 
@@ -197,10 +279,10 @@ def obtain_package(
                 )
 
                 while True:
-                    if time.monotonic() - started > 300:
+                    if time.monotonic() >= deadline:
                         raise TimeoutError("Package download exceeded its transfer time budget")
 
-                    chunk = response.read1(64 * 1024)
+                    chunk = _network_call(package["url"], response.read1, 64 * 1024)
 
                     if not chunk:
                         break
@@ -240,21 +322,6 @@ def obtain_package(
             "sha256": package["sha256"],
             "source": "download",
         }
-    except HTTPError as exc:
-        exc.close()
-        raise OSError(f"Package download HTTP {exc.code} from {urlsplit(request.full_url).hostname}") from exc
-    except (URLError, socket.gaierror, ssl.SSLError, TimeoutError) as exc:
-        cause = getattr(exc, "reason", exc)
-        category = "connection"
-        if isinstance(cause, socket.gaierror):
-            category = "DNS resolution"
-        elif isinstance(cause, ssl.SSLError):
-            category = "TLS verification or negotiation"
-        elif isinstance(cause, TimeoutError):
-            category = "timeout"
-        raise OSError(f"Package download {category} failed for {urlsplit(request.full_url).hostname} ({type(cause).__name__})") from exc
-    except HTTPException as exc:
-        raise OSError(f"Package transfer failed: {type(exc).__name__}: {exc}") from exc
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

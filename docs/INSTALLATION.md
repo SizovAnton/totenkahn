@@ -41,6 +41,8 @@ For an already approved operation, use `-y` or `--yes`. For an offline host, sup
 .\totenkahn.exe dependencies prepare --offline --cache 'C:\Packages\TotenkahnCache'
 ```
 
+Online preparation retries temporary DNS failures, interrupted connections and network timeouts up to twice, after 2 and 5 seconds. The JSON report lists failed attempts in `download_failures` even after a successful retry. TLS verification errors, size mismatches and SHA-256 mismatches stop that download immediately. Offline mode uses only the cache.
+
 Only base modules are prepared here. Definitions, resources and prerequisites are selected for the requested Atomic test; the entire payload collection is not installed on first launch. A missing cache entry or blocked component must remain visible as an unavailable capability. See [dependency management](GUIDE.md#22-dependency-management).
 
 ## Check the first launch

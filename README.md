@@ -8,7 +8,7 @@ Totenkahn helps detection engineers test Windows telemetry, investigate saved ev
 - Coordinate approved evidence checks across executors and compare expected decisions with results.
 - Verify Elastic alerts against their source events and produce reports for CI and release review.
 
-[Installation and first launch](docs/INSTALLATION.md) · [Profiles, configuration and protection](docs/CONFIGURATION.md) · [User guide and command examples](docs/GUIDE.md)
+[Installation and first launch](docs/INSTALLATION.md) · [Profiles, configuration and protection](docs/CONFIGURATION.md) · [User guide and command examples](docs/GUIDE.md) · [Error reports and troubleshooting](docs/GUIDE.md#error-reports-and-troubleshooting)
 
 ## Security, restrictions and risks
 
@@ -25,6 +25,6 @@ Standalone operation requires no fleet certificates. Protect the local account a
 - Offline self-tests do not establish live telemetry readiness or the availability of test-specific dependencies. Check the intended host separately.
 - Large imports can exhaust disk or memory. Review [capacity and recovery](docs/OPERATIONAL_CAPACITY.md) and verify incomplete runs before relying on them.
 
-Version 1.0.0 is a release candidate awaiting final Windows acceptance. See the [release notes](docs/RELEASE_NOTES_v1.0.0.md), [changelog](CHANGELOG.md) and [v1 contract](docs/V1_CONTRACT.md).
+The 1.0.0 candidate passed the Windows lab checks. Publication is pending. See the [release notes](docs/RELEASE_NOTES_v1.0.0.md), [changelog](CHANGELOG.md) and [v1 contract](docs/V1_CONTRACT.md).
 
 Copyright 2026 SizovAnton. Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

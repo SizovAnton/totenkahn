@@ -8,8 +8,25 @@ Third-party components retain their respective licenses.
 Atomic Red Team
 Copyright (c) 2018 Red Canary, Inc.
 
-The Totenkahn source tree includes the Atomic Red Team T1033 test definition
-in scripts/fixtures/atomic-T1033.yaml under the MIT License.
-The complete notice and license are in scripts/fixtures/atomic-T1033.LICENSE.txt.
-Upstream source:
-https://github.com/redcanaryco/atomic-red-team/blob/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1033/T1033.yaml
+Totenkahn integrates with the Atomic Red Team catalog. It retrieves selected
+definitions and resources on demand. The full catalog is not bundled.
+The source tree includes T1033 as a test fixture under the MIT License.
+See scripts/fixtures/atomic-T1033.LICENSE.txt in the source tree or
+licenses/Atomic-Red-Team.txt in the Windows distribution.
+https://github.com/redcanaryco/atomic-red-team/tree/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6
+
+External PowerShell modules
+
+Invoke-AtomicRedTeam 2.3.0 provides the PowerShell execution framework.
+Copyright (c) 2018 Red Canary, Inc.
+MIT License, see licenses/Invoke-AtomicRedTeam.txt
+https://www.powershellgallery.com/packages/Invoke-AtomicRedTeam/2.3.0
+
+powershell-yaml 0.4.12 provides YAML parsing.
+Copyright 2016-2024 Cloudbase Solutions SRL
+Apache License, Version 2.0, see licenses/powershell-yaml.txt
+https://www.powershellgallery.com/packages/powershell-yaml/0.4.12
+
+powershell-yaml includes YamlDotNet by Antoine Aubry and contributors.
+MIT License, see licenses/YamlDotNet.txt
+https://github.com/aaubry/YamlDotNet

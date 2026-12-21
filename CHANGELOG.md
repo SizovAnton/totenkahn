@@ -2,10 +2,11 @@
 
 ## 1.0.0 — Unreleased
 
-The [release notes](docs/RELEASE_NOTES_v1.0.0.md) describe the candidate and the remaining Windows checks. Changes below are relative to v0.1.0.
+The [release notes](docs/RELEASE_NOTES_v1.0.0.md) describe the candidate and the Windows acceptance results. Changes below are relative to v0.1.0.
 
 ### Added
 
+- [Error reporting and troubleshooting](docs/GUIDE.md#error-reports-and-troubleshooting) covers diagnostic files, exit codes, recovery and redaction.
 - Background manual observations with timed collection, pause, resume, detach, recovery and reporting of coverage gaps.
 - Multi-host evidence assessment, rule compatibility checks, event sequence analysis and verification of Elastic alerts against their source events.
 - Executor profiles, machine access policies, certificate rotation and revocation, and campaigns with dependencies, expectations and cancellation.
@@ -14,6 +15,7 @@ The [release notes](docs/RELEASE_NOTES_v1.0.0.md) describe the candidate and the
 
 ### Changed
 
+- Base dependency preparation records failed download attempts and retries temporary network failures. The Windows package includes license texts for Atomic Red Team, Invoke-AtomicRedTeam, powershell-yaml and YamlDotNet.
 - Use `manual` and `auto` directly. Saved-session replay continues to use `test replay`.
 - Dump operations default to automatic engine selection. Python remains responsible for Sigma decisions.
 - The Windows build checks version-specific release notes and includes the changelog and attribution notice.
