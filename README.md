@@ -1,4 +1,4 @@
-# Totenkahn
+# Totenkahn — Open-Source Detection Validation Platform
 
 Totenkahn helps detection engineers test Windows telemetry, investigate saved evidence and check whether rule changes introduce regressions.
 
@@ -24,7 +24,5 @@ Standalone operation requires no fleet certificates. Protect the local account a
 - The [supported Sigma subset](docs/RULE_VALIDATION_CONTRACT.md) has explicit limits. Missing telemetry, unsupported fields and gaps can leave a decision unresolved.
 - Offline self-tests do not establish live telemetry readiness or the availability of test-specific dependencies. Check the intended host separately.
 - Large imports can exhaust disk or memory. Review [capacity and recovery](docs/OPERATIONAL_CAPACITY.md) and verify incomplete runs before relying on them.
-
-The 1.0.0 candidate passed the Windows lab checks. Publication is pending. See the [release notes](docs/RELEASE_NOTES_v1.0.0.md), [changelog](CHANGELOG.md) and [v1 contract](docs/V1_CONTRACT.md).
 
 Copyright 2026 SizovAnton. Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
