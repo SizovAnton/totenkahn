@@ -2,9 +2,9 @@ from html import escape
 import json
 from handlers.evidence import file_hash
 from reporting.explanation import render_explanation
-from reporting.html_report import render_value, render_event_evaluation
+from reporting.html_report import report_policy, render_value, render_event_evaluation
 
-STYLE = "<style>body{font:16px/1.5 system-ui;margin:2rem auto;max-width:1100px;padding:0 1rem;color:#172033}article{border:1px solid #ccc;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}details{margin:.8rem 0}a{color:#174ea6}.notice{background:#fff4cc;padding:.8rem}.checks-scroll{overflow:auto}</style>"
+STYLE = report_policy() + "<style>body{font:16px/1.5 system-ui;margin:2rem auto;max-width:1100px;padding:0 1rem;color:#172033}article{border:1px solid #ccc;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}details{margin:.8rem 0}a{color:#174ea6}.notice{background:#fff4cc;padding:.8rem}.checks-scroll{overflow:auto}</style>"
 
 
 class EventPages:
@@ -62,7 +62,9 @@ class EventPages:
         if evaluation is not None:
             self.stream.write(render_explanation(evaluation))
             self.stream.write(
-                render_event_evaluation([{"Result": record["status"], "Evaluation": evaluation}]),
+                render_event_evaluation(
+                    [{"Result": record["status"], "Evaluation": evaluation}]
+                ),
             )
         else:
             self.stream.write("<p>Fields, blocks and condition were not evaluated.</p>")
@@ -97,7 +99,13 @@ def write_summary(report, output):
     for rule in report["rules"]:
         links = " ".join(
             (
-                '<a href="' + rule["directory"] + "/" + page + '">' + str(index) + "</a>"
+                '<a href="'
+                + rule["directory"]
+                + "/"
+                + page
+                + '">'
+                + str(index)
+                + "</a>"
                 for index, page in enumerate(rule["pages"], 1)
             ),
         )
@@ -110,7 +118,8 @@ def write_summary(report, output):
             + render_value(rule["counts"])
             + "</td><td>"
             + escape(
-                rule.get("reason") or "No summary explanation was recorded; see evidence pages."
+                rule.get("reason")
+                or "No summary explanation was recorded; see evidence pages."
             )
             + "</td><td>"
             + links
@@ -124,6 +133,15 @@ def write_summary(report, output):
     html += "<h1>Dump analysis: " + escape(report["status"]) + "</h1>"
     html += "<p>Processing status is not a detection-expectation verdict. Zero matches alone do not fail this command.</p>"
 
+    if (
+        not report.get("preflight_only")
+        and report.get("report_level", "full") != "full"
+    ):
+        html += (
+            "<p>HTML detail: "
+            + escape(report["report_level"])
+            + ". Complete records are saved in each rule directory as events.jsonl.gz. Use <code>dump explain ANALYSIS_DIRECTORY --rule-number N --row ROW_ID</code> to inspect an original row.</p>"
+        )
     if report.get("reason"):
         html += '<p class="notice">' + escape(report["reason"]) + "</p>"
 

@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 import hashlib
 import json
 import math
@@ -9,6 +10,7 @@ import sys
 import time
 from uuid import UUID
 import yaml
+from handlers.host_guard import powershell
 from handlers.component_inventory import utc_now
 from handlers.installation import plain_path
 from handlers.process_control import terminate_process
@@ -285,6 +287,9 @@ def record_prepared_additions(plan):
 
 
 def run_command(project, plan, command, executor, directory, cancel=None):
+    from handlers.host_guard import require_member_or_standalone
+
+    require_member_or_standalone("Atomic execution")
     verify_plan(plan)
     request = {
         "command": command,
@@ -295,8 +300,9 @@ def run_command(project, plan, command, executor, directory, cancel=None):
         "elevation_required": plan["elevation_required"],
     }
     request_path = directory / "request.json"
-    request_path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
-    response_path = directory / "response.json"
+    with plain_path(request_path).open("x", encoding="utf-8") as stream:
+        json.dump(request, stream, ensure_ascii=False)
+    response_path = plain_path(directory / "response.json")
 
     if response_path.exists():
         raise ValueError("Atomic response file already exists")
@@ -304,12 +310,12 @@ def run_command(project, plan, command, executor, directory, cancel=None):
     started = time.monotonic()
 
     with (
-        (directory / "stdout.txt").open("wb") as stdout,
-        (directory / "stderr.txt").open("wb") as stderr,
+        (directory / "stdout.txt").open("xb") as stdout,
+        (directory / "stderr.txt").open("xb") as stderr,
     ):
         process = subprocess.Popen(
             [
-                "powershell.exe",
+                powershell(),
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
@@ -354,7 +360,7 @@ def run_command(project, plan, command, executor, directory, cancel=None):
             process.wait(timeout=15)
 
     try:
-        result = json.loads(response_path.read_text(encoding="utf-8-sig"))
+        result = read_response(response_path)
 
         if (not isinstance(result, dict)) or (
             result.get("status") not in {"passed", "failed", "blocked", "timeout"}
@@ -368,13 +374,27 @@ def run_command(project, plan, command, executor, directory, cancel=None):
             raise ValueError("Step success disagrees with process exit code")
 
         return result
-    except (ValueError, UnicodeError, OSError) as exc:
+    except (ValueError, UnicodeError, OSError, TypeError, RecursionError) as exc:
         return {
             "status": "error",
             "reason": "Invalid PowerShell step response: " + str(exc),
             "process_exit_code": process.returncode,
             "exit_code": None,
         }
+
+
+def read_response(path):
+    from handlers.component_inventory import reject_duplicate_keys, reject_json_constant
+
+    path = plain_path(path)
+    if not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError("Expected a regular step response file")
+    with path.open("rb") as stream:
+        raw = stream.read(1048577)
+    if len(raw) > 1048576:
+        raise ValueError("Step response exceeds 1 MiB")
+    return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=reject_duplicate_keys,
+                      parse_constant=reject_json_constant)
 
 
 class AtomicLifecycle:
@@ -636,13 +656,13 @@ def detection_outcome(correlation, results, collection_status):
 def save_lifecycle_report(directory, report):
     directory = Path(directory)
     path = directory / "lifecycle.json"
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    from reporting.atomic_write import write_json
+
+    write_json(path, report, newline=False)
     from reporting.atomic_view import render_lifecycle
 
     (directory / "lifecycle.html").write_text(
-        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Atomic lifecycle</title><h1>Atomic lifecycle</h1>'
+        '<!doctype html><meta charset="utf-8">' + STATIC_POLICY + '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Atomic lifecycle</title><h1>Atomic lifecycle</h1>'
         + render_lifecycle(report),
         encoding="utf-8",
     )

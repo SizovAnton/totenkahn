@@ -1,7 +1,7 @@
+from reporting.security import STATIC_POLICY
 from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result
 
-import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
 from html import escape
@@ -12,7 +12,12 @@ import xml.etree.ElementTree as ET
 from handlers.component_inventory import reject_duplicate_keys, reject_json_constant
 from reporting.regression import run_regression, save_regression_report
 
-DEFAULT_GATES = {"max_regressed": 0, "max_not_met": 0, "max_insufficient": 0, "min_cases": 1}
+DEFAULT_GATES = {
+    "max_regressed": 0,
+    "max_not_met": 0,
+    "max_insufficient": 0,
+    "min_cases": 1,
+}
 
 
 def load_config(path):
@@ -22,7 +27,11 @@ def load_config(path):
         parse_constant=reject_json_constant,
     )
 
-    if not isinstance(config, dict) or set(config) != {"schema_version", "gates", "jobs"}:
+    if not isinstance(config, dict) or set(config) != {
+        "schema_version",
+        "gates",
+        "jobs",
+    }:
         raise ValueError("CI config requires exactly schema_version, gates and jobs")
 
     if type(config["schema_version"]) is not int or config["schema_version"] != 1:
@@ -35,8 +44,13 @@ def load_config(path):
 
     gates = {**DEFAULT_GATES, **gates}
 
-    if any((type(v) is not int or v < 0 for v in gates.values())) or gates["min_cases"] < 1:
-        raise ValueError("Gate limits must be nonnegative integers; min_cases must be positive")
+    if (
+        any((type(v) is not int or v < 0 for v in gates.values()))
+        or gates["min_cases"] < 1
+    ):
+        raise ValueError(
+            "Gate limits must be nonnegative integers; min_cases must be positive"
+        )
 
     jobs = config["jobs"]
 
@@ -46,7 +60,12 @@ def load_config(path):
     ids = set()
 
     for job in jobs:
-        if not isinstance(job, dict) or set(job) != {"id", "suite", "baseline", "candidate"}:
+        if not isinstance(job, dict) or set(job) != {
+            "id",
+            "suite",
+            "baseline",
+            "candidate",
+        }:
             raise ValueError("Each job requires id, suite, baseline and candidate")
 
         if any((not isinstance(v, str) or not v.strip() for v in job.values())):
@@ -119,20 +138,31 @@ def write_reports(report, output):
             if case["comparison"] == "insufficient_data":
                 skipped += 1
                 ET.SubElement(node, "skipped", message=xml_text(reason))
-            elif case["candidate"]["status"] == "not_met" or case["comparison"] == "regressed":
+            elif (
+                case["candidate"]["status"] == "not_met"
+                or case["comparison"] == "regressed"
+            ):
                 failures += 1
                 ET.SubElement(node, "failure", message=xml_text(reason))
 
-            ET.SubElement(node, "system-out").text = xml_text(json.dumps(case, ensure_ascii=False))
+            ET.SubElement(node, "system-out").text = xml_text(
+                json.dumps(case, ensure_ascii=False)
+            )
 
-        gate = ET.SubElement(suite, "testcase", name="CI policy", classname=xml_text(job["id"]))
+        gate = ET.SubElement(
+            suite, "testcase", name="CI policy", classname=xml_text(job["id"])
+        )
 
         if job["status"] == "error":
             errors += 1
-            ET.SubElement(gate, "error", message=xml_text(job.get("reason", "Job incomplete")))
-        elif job["status"] == "failed":
+            ET.SubElement(
+                gate, "error", message=xml_text(job.get("reason", "Job incomplete"))
+            )
+        elif job["status"] in ("failed", "needs_verification"):
             failures += 1
-            ET.SubElement(gate, "failure", message=xml_text("; ".join(job["violations"])))
+            ET.SubElement(
+                gate, "failure", message=xml_text("; ".join(job["violations"]))
+            )
 
         suite.attrib.update(
             tests=str(len(cases) + 1),
@@ -143,10 +173,16 @@ def write_reports(report, output):
         detail = (
             job.get("reason")
             or "; ".join(job.get("violations", []))
-            or ("All configured gates passed" if job["status"] == "passed" else "Job incomplete")
+            or (
+                "All configured gates passed"
+                if job["status"] == "passed"
+                else "Job incomplete"
+            )
         )
         link = (
-            '<a href="' + escape(job["html"], quote=True) + '">Evidence and explanations</a>'
+            '<a href="'
+            + escape(job["html"], quote=True)
+            + '">Evidence and explanations</a>'
             if "html" in job
             else ""
         )
@@ -165,9 +201,11 @@ def write_reports(report, output):
     for key in ("tests", "failures", "errors", "skipped"):
         root.set(key, str(sum((int(s.get(key, "0")) for s in root))))
 
-    ET.ElementTree(root).write(output / "junit.xml", encoding="utf-8", xml_declaration=True)
+    ET.ElementTree(root).write(
+        output / "junit.xml", encoding="utf-8", xml_declaration=True
+    )
     (output / "report.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>TOTENKAHN CI</title><h1>TOTENKAHN CI: '
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>TOTENKAHN CI</title><h1>TOTENKAHN CI: '
         + report["status"]
         + "</h1><p>Saved evidence only; no live readiness certification.</p><p>JUnit records raw case failures even when a configured threshold permits them.</p><pre>"
         + escape(json.dumps(report.get("gates", {}), indent=2))
@@ -186,7 +224,56 @@ def write_reports(report, output):
     )
 
 
-def run_ci(config_path, output):
+def campaign_job(campaign_id, *, rights=None):
+    from handlers.campaign import inspect_campaign
+    from handlers.fleet import Fleet
+    from handlers.runtime_paths import data_root
+
+    store = Fleet(data_root() / "controller", readonly=True)
+    result = inspect_campaign(store, campaign_id, "ci", rights=rights)
+    steps = result["steps"]
+    status = result["gate_status"]
+    violations = []
+    if status != "passed":
+        violations.append("Campaign " + result["phase"])
+    if not any(step.get("expect") for step in steps.values()):
+        violations.append("Missing detection expectations")
+    for name, spec in result["plan"].items():
+        step = steps.get(name, {})
+        if spec["operation"] == "analyze" and not spec.get("expect"):
+            violations.append(f"{name} requires an explicit detection expectation")
+        if step.get("decision") != "passed":
+            violations.append(
+                f"{name} on {spec['node']} - {step.get('reason') or 'unconfirmed'}"
+            )
+    if status == "passed" and (violations or result["detection_expectation"] != "met"):
+        status = "needs_verification"
+    return dict(
+        id="campaign-" + campaign_id,
+        status=status,
+        violations=violations,
+        phase=result["phase"],
+        detection_expectation=result["detection_expectation"],
+        hosts=result["hosts"],
+        steps={
+            k: {
+                field: v.get(field)
+                for field in (
+                    "node",
+                    "decision",
+                    "processing",
+                    "expect",
+                    "observed",
+                    "expectation",
+                    "reason",
+                )
+            }
+            for k, v in steps.items()
+        },
+    )
+
+
+def run_ci(config_path, output, campaign=None, *, rights=None):
     config_path = Path(config_path).resolve()
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -218,7 +305,9 @@ def run_ci(config_path, output):
                 ]
                 result = run_regression(*paths)
                 counts, violations = assess(result, config["gates"])
-                json_path, html_path = save_regression_report(result, output / f"job-{number}")
+                json_path, html_path = save_regression_report(
+                    result, output / f"job-{number}"
+                )
                 item.update(
                     status="failed" if violations else "passed",
                     counts=counts,
@@ -232,10 +321,23 @@ def run_ci(config_path, output):
             except Exception as exc:
                 item.update(reason=str(exc), error_type=type(exc).__name__)
 
+        if campaign is not None:
+            if "campaign-" + campaign in {item["id"] for item in report["jobs"]}:
+                raise ValueError("Campaign ID conflicts with configured job")
+            report["jobs"].append(campaign_job(campaign, rights=rights))
+            report["scope"] = "saved_evidence_and_campaign"
         report["status"] = (
             "error"
             if any((j["status"] == "error" for j in report["jobs"]))
-            else "failed" if any((j["status"] == "failed" for j in report["jobs"])) else "passed"
+            else (
+                "failed"
+                if any((j["status"] == "failed" for j in report["jobs"]))
+                else (
+                    "needs_verification"
+                    if any(j["status"] == "needs_verification" for j in report["jobs"])
+                    else "passed"
+                )
+            )
         )
     except KeyboardInterrupt:
         report["status"] = "interrupted"
@@ -247,7 +349,9 @@ def run_ci(config_path, output):
             },
         )
     except Exception as exc:
-        report["jobs"].append({"id": "configuration", "status": "error", "reason": str(exc)})
+        report["jobs"].append(
+            {"id": "configuration", "status": "error", "reason": str(exc)}
+        )
 
     write_reports(report, output)
 
@@ -258,6 +362,11 @@ def dispatch(arguments):
     if not arguments or arguments[0] != "ci":
         return None
 
+    from handlers.access import current
+
+    rights = current()
+    rights.require("analysis", write=True)
+    rights.require("export", write=True)
     if len(arguments) > 1 and arguments[1] == "revisions":
         from handlers.git_rule_ci import main as revision_main
 
@@ -267,8 +376,15 @@ def dispatch(arguments):
         prog="totenkahn ci",
         description="Noninteractive saved-evidence CI. Never prepares dependencies or runs Atomic.",
     )
-    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    parser.add_argument(
+        "--json", action="store_true", help="Print machine-readable JSON"
+    )
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument(
+        "--campaign",
+        metavar="UUID",
+        help="Also require a completed local campaign with explicit expectations on every analysis step. Reads recorded results without dispatch. Exit 3 for incomplete evidence.",
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -276,8 +392,13 @@ def dispatch(arguments):
         help="New directory; existing evidence is never overwritten",
     )
     args = parser.parse_args(arguments[1:])
-    report = run_ci(args.config, args.output_dir)
-    summary = {"status": report["status"], "report": str(args.output_dir.resolve() / "report.json")}
+    if args.campaign:
+        rights.campaign("ci")
+    report = run_ci(args.config, args.output_dir, args.campaign, rights=rights)
+    summary = {
+        "status": report["status"],
+        "report": str(args.output_dir.resolve() / "report.json"),
+    }
     emit_result(
         summary,
         "CI / regression gates",
@@ -288,7 +409,14 @@ def dispatch(arguments):
             "jobs": [
                 {
                     key: job[key]
-                    for key in ("id", "status", "counts", "violations", "reason", "html")
+                    for key in (
+                        "id",
+                        "status",
+                        "counts",
+                        "violations",
+                        "reason",
+                        "html",
+                    )
                     if key in job
                 }
                 for job in report["jobs"]
@@ -296,4 +424,10 @@ def dispatch(arguments):
         },
     )
 
-    return {"passed": 0, "failed": 1, "error": 2, "interrupted": 130}[report["status"]]
+    return {
+        "passed": 0,
+        "failed": 1,
+        "error": 2,
+        "needs_verification": 3,
+        "interrupted": 130,
+    }[report["status"]]

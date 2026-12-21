@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-import json
 import hashlib
 import os
 from pathlib import Path
@@ -7,6 +6,9 @@ import shutil
 from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 from handlers.component_inventory import utc_now
+from handlers.installation import plain_path
+from handlers import file_operations as files
+from reporting import atomic_write
 from handlers.hunt_definition import validate_saved
 from handlers.finding_contract import validate_findings
 from handlers.dump_readers import DECODER
@@ -72,18 +74,7 @@ def save_case(root, value, action, details):
     value["updated_at"] = entry["at"]
     value.pop("sha256", None)
     value["sha256"] = digest(canonical(value))
-    temporary = root / ("manifest-" + uuid4().hex + ".tmp")
-
-    try:
-        with temporary.open("x", encoding="utf-8") as stream:
-            stream.write(json.dumps(value, ensure_ascii=False, indent=2))
-            stream.flush()
-            os.fsync(stream.fileno())
-
-        os.replace(temporary, root / "case.json")
-    finally:
-        temporary.unlink(missing_ok=True)
-
+    atomic_write.write_json(root / "case.json", value, newline=False)
     return value
 
 
@@ -99,13 +90,20 @@ def case_lock(root):
             "Case is busy or a previous operation was interrupted. Confirm no writer is running before removing .case.lock",
         ) from None
 
+    owner = str(os.getpid()) + ":" + uuid4().hex
+    lock_id = None
     try:
         with os.fdopen(descriptor, "w") as stream:
-            stream.write(str(os.getpid()))
+            stream.write(owner)
+            lock_id = files.identity(lock)
 
         yield root
     finally:
-        lock.unlink(missing_ok=True)
+        try:
+            if lock_id is not None and lock.read_text() == owner:
+                files.remove_owned(lock, lock_id)
+        except FileNotFoundError:
+            pass
 
 
 def create_case(root, title, description=""):
@@ -113,7 +111,7 @@ def create_case(root, title, description=""):
         raise ValueError("Case title is required")
 
     root = Path(root).resolve()
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
     value = {
         "schema_version": 1,
         "case_id": str(uuid4()),
@@ -174,14 +172,20 @@ def verify_case(root):
         finally:
             connection.close()
 
-        if count != attachment["count"] or saved["dataset_id"] != attachment["dataset_id"]:
+        if (
+            count != attachment["count"]
+            or saved["dataset_id"] != attachment["dataset_id"]
+        ):
             raise ValueError("Attachment identity or count changed")
 
         counts += count
 
         if saved["dataset_status"] not in {"passed", "passed_with_warnings"}:
             limitations.append(
-                {"attachment": attachment["id"], "dataset_status": saved["dataset_status"]},
+                {
+                    "attachment": attachment["id"],
+                    "dataset_status": saved["dataset_status"],
+                },
             )
 
     registered = {a["directory"] for a in value["attachments"]}
@@ -233,7 +237,11 @@ def add_dataset(root, dataset, selection=None, label=None):
         if value["state"] != "open":
             raise ValueError("Case is closed; reopen it before editing")
 
-        if root == dataset or root.is_relative_to(dataset) or dataset.is_relative_to(root):
+        if (
+            root == dataset
+            or root.is_relative_to(dataset)
+            or dataset.is_relative_to(root)
+        ):
             raise ValueError("Case and incoming dataset must be separate directories")
 
         chosen_label = label or dataset.name
@@ -254,10 +262,12 @@ def add_dataset(root, dataset, selection=None, label=None):
         manifest = DECODER.decode(manifest_path.read_text(encoding="utf-8"))
         identifier = "evidence-" + uuid4().hex[:12]
         directory = "evidence/" + identifier
+        if any(a["directory"] == directory for a in value["attachments"]):
+            raise FileExistsError("Evidence identifier already registered")
         pending = root / (".pending-" + uuid4().hex)
         pending.mkdir()
-        destination = None
-        committed = False
+        owner = files.identity(pending)
+        published = None
 
         try:
             target = pending / "dataset"
@@ -330,21 +340,29 @@ def add_dataset(root, dataset, selection=None, label=None):
             }
             destination = safe_file(root, directory)
             destination.parent.mkdir(exist_ok=True)
-            os.rename(pending, destination)
+            plain_path(destination.parent)
+            files.publish_directory(pending, destination, owner)
+            published = destination
+            if files.identity(destination) != owner:
+                raise ValueError("Evidence directory changed before commit")
             value["attachments"].append(entry)
             save_case(root, value, "attached", entry)
-            committed = True
-
             return entry
-        finally:
-            if pending.exists():
-                shutil.rmtree(pending)
-
-            if destination is not None and destination.exists() and (not committed):
-                persisted = load_case(root)
-
-                if not any((a["directory"] == directory for a in persisted["attachments"])):
-                    shutil.rmtree(destination)
+        except BaseException as error:
+            try:
+                if published is None:
+                    files.remove_owned(pending, owner, directory=True)
+                else:
+                    # save_case can raise after the manifest has already committed.
+                    persisted = load_case(root)
+                    if not any(a["directory"] == directory for a in persisted["attachments"]):
+                        plain_path(published.parent)
+                        files.remove_owned(published, owner, directory=True)
+            except Exception as cleanup:
+                # If ownership or manifest state is uncertain, preserve the evidence.
+                setattr(error, "rollback_error", str(cleanup))
+                error.add_note(f"Case rollback incomplete: {cleanup}")
+            raise
 
 
 def add_note(root, text, author, attachment=None, row=None, tags=None):
@@ -364,7 +382,9 @@ def add_note(root, text, author, attachment=None, row=None, tags=None):
 
         if attachment is not None:
             matches = [
-                a for a in value["attachments"] if a["id"] == attachment or a["label"] == attachment
+                a
+                for a in value["attachments"]
+                if a["id"] == attachment or a["label"] == attachment
             ]
 
             if len(matches) != 1:
@@ -415,7 +435,7 @@ def add_note(root, text, author, attachment=None, row=None, tags=None):
 
 
 def export_case(root, archive):
-    root, archive = (Path(root).resolve(), Path(archive).resolve())
+    root, archive = (Path(root).resolve(), plain_path(archive))
 
     if archive.is_relative_to(root):
         raise ValueError("Export must be outside the case")
@@ -427,7 +447,9 @@ def export_case(root, archive):
 
         for attachment in value["attachments"]:
             dataset, selection = attachment_paths(root, attachment)
-            manifest = DECODER.decode((dataset / "manifest.json").read_text(encoding="utf-8"))
+            manifest = DECODER.decode(
+                (dataset / "manifest.json").read_text(encoding="utf-8")
+            )
             paths.extend(
                 [
                     dataset / "manifest.json",
@@ -445,7 +467,10 @@ def export_case(root, archive):
 
         archive.parent.mkdir(parents=True, exist_ok=True)
 
-        with archive.open("xb") as stream:
+        with os.fdopen(
+            os.open(archive, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600),
+            "wb",
+        ) as stream:
             with ZipFile(stream, "w", ZIP_DEFLATED) as output:
                 for path in sorted(set(paths)):
                     output.write(path, path.relative_to(root).as_posix())

@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from html import escape
 import json
 from reporting.dump_report import STYLE
@@ -8,13 +9,17 @@ def explanation(check, depth=0):
     if check is None:
         return "Not evaluated: scope was false or unknown."
 
-    result = "UNKNOWN" if check["result"] is None else "TRUE" if check["result"] else "FALSE"
+    result = (
+        "UNKNOWN" if check["result"] is None else "TRUE" if check["result"] else "FALSE"
+    )
     prefix = "  " * depth
 
     if "operator" in check:
         line = prefix + check["operator"].upper() + " -> " + result
 
-        return "\n".join([line] + [explanation(child, depth + 1) for child in check["children"]])
+        return "\n".join(
+            [line] + [explanation(child, depth + 1) for child in check["children"]]
+        )
 
     actual = json.dumps(check.get("actual"), ensure_ascii=False)
     expected = json.dumps(check["expected"], ensure_ascii=False)
@@ -27,10 +32,19 @@ def write_hunt_report(index, report, output):
     stream = None
 
     try:
-        for identifier, encoded in index.execute("SELECT id,record FROM results ORDER BY id"):
+        query = "SELECT id,record FROM results"
+        if report["report_level"] == "summary":
+            query += " WHERE 0"
+        elif report["report_level"] == "matches":
+            query += (
+                " WHERE decision IN ('match','insufficient_scope','insufficient_data')"
+            )
+        previous_page = None
+        for identifier, encoded in index.execute(query + " ORDER BY id"):
             record = json.loads(encoded)
 
-            if (identifier - 1) % 100 == 0:
+            if (identifier - 1) // 100 != previous_page:
+                previous_page = (identifier - 1) // 100
                 if stream is not None:
                     stream.write("</body></html>")
                     stream.close()
@@ -39,7 +53,7 @@ def write_hunt_report(index, report, output):
                 report["pages"].append(name)
                 stream = (output / name).open("x", encoding="utf-8")
                 stream.write(
-                    '<!doctype html><html lang="en"><meta charset="utf-8"><title>Hunt evidence</title>'
+                    '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Hunt evidence</title>'
                     + STYLE
                     + '<body><a href="report.html">Hunt summary</a>',
                 )
@@ -64,7 +78,9 @@ def write_hunt_report(index, report, output):
                 + "</p>",
             )
             stream.write(
-                "<h3>Scope</h3><pre>" + escape(explanation(record["scope_evaluation"])) + "</pre>",
+                "<h3>Scope</h3><pre>"
+                + escape(explanation(record["scope_evaluation"]))
+                + "</pre>",
             )
             stream.write(
                 "<h3>Hypothesis condition</h3><pre>"
@@ -97,11 +113,17 @@ def write_hunt_report(index, report, output):
             stream.close()
 
     html = (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>totenkahn hunt</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>totenkahn hunt</title>'
         + STYLE
         + "<body>"
     )
-    html += "<h1>" + escape(report["hunt"]["name"]) + ": " + escape(report["status"]) + "</h1>"
+    html += (
+        "<h1>"
+        + escape(report["hunt"]["name"])
+        + ": "
+        + escape(report["status"])
+        + "</h1>"
+    )
     html += "<p>" + escape(report["hunt"]["definition"]["hypothesis"]) + "</p>"
     html += '<p class="notice">' + escape(report["scope"]) + "</p>"
 
@@ -127,10 +149,14 @@ def write_hunt_report(index, report, output):
         ),
         ("Reproducibility", ("case_id", "case_sha256", "case_revision", "hunt")),
     ]:
-        html += "<h2>" + title + "</h2>" + render_value({k: report.get(k) for k in keys})
+        html += (
+            "<h2>" + title + "</h2>" + render_value({k: report.get(k) for k in keys})
+        )
 
     html += (
-        "<h2>Per-event evidence</h2><p>"
+        "<p>HTML detail: "
+        + escape(report["report_level"])
+        + "</p><h2>Per-event evidence</h2><p>"
         + " ".join(
             (
                 '<a href="' + name + '">' + str(i) + "</a>"

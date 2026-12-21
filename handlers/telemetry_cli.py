@@ -1,8 +1,6 @@
 from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result
-import argparse
 from contextlib import redirect_stdout
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -47,7 +45,7 @@ def dispatch(project, argv):
                     report = {"status": "blocked", "reason": "Restore cancelled"}
             else:
                 req = telemetry.requirements(load_sigma_rule(args.rule), runtime_config(project))
-                proposal = telemetry.inspect(project, req)
+                proposal = telemetry.inspect(project, req, full=args.action in ("check", "prepare"))
 
                 if (
                     (args.action in {"plan", "check"})

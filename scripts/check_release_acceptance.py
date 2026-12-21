@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,9 +12,12 @@ from release_acceptance import (
     report_fingerprints,
     verify_preserved,
     validate_regression,
+    validate_ordinary,
+    run_application_reports,
 )
 from build_windows_acceptance import snapshot, package_release
 from handlers.release_manifest import verify_release
+from handlers.version import VERSION
 
 
 class AcceptanceTests(unittest.TestCase):
@@ -22,6 +26,34 @@ class AcceptanceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="totenkahn-build-test-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_actual_replay_reports_preserve_unknown_decision(self):
+        root = Path(__file__).resolve().parents[1]
+        work = self.root / "replay"
+        work.mkdir()
+        data = self.root / "data"
+        with patch.dict(os.environ, {"TOTENKAHN_HOME": str(data)}):
+            result = run_application_reports(
+                root,
+                work,
+                90,
+                app_command=[sys.executable, "-B", str(root / "main.py")],
+                reports_directory=data / "reports",
+            )
+        self.assertEqual(result["status"], "passed")
+        report = json.loads(
+            (work / "application-reports/ordinary.json").read_text(encoding="utf-8")
+        )
+        html = (work / "application-reports/ordinary.html").read_text(encoding="utf-8")
+        self.assertEqual(report["Decision Summary"]["insufficient_data"], 1)
+        report["Events Summary"] = {
+            "Total Events": 3,
+            "Match": 1,
+            "Unmatch": 2,
+            "Skipped": 0,
+        }
+        with self.assertRaisesRegex(ValueError, "Unexpected ordinary rule decisions"):
+            validate_ordinary(report, html)
 
     def test_old_html_is_rejected(self):
         p = self.root / "old.html"
@@ -58,9 +90,13 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_wrong_regression_outcome_is_rejected(self):
         with self.assertRaises(ValueError):
-            validate_regression({"cases": []}, "Baseline rule evaluation Candidate rule evaluation")
+            validate_regression(
+                {"cases": []}, "Baseline rule evaluation Candidate rule evaluation"
+            )
 
-    def portable_fixture(self, *, preparation="needs_verification", replay_failure=False):
+    def portable_fixture(
+        self, *, preparation="needs_verification", replay_failure=False
+    ):
         import check_setup_stage as stage
 
         release = self.root / "release"
@@ -131,12 +167,16 @@ class AcceptanceTests(unittest.TestCase):
         for name in (
             "main.py",
             "totenkahn_setup.py",
-            "validation.py",
             "prepare_acceptance_release.py",
             "pyrightconfig.json",
+            "requirements.txt",
             "requirements-quality.txt",
+            "scripts/fixtures/atomic-T1033.LICENSE.txt",
             "README.md",
             "LICENSE",
+            "NOTICE",
+            "CHANGELOG.md",
+            f"docs/RELEASE_NOTES_v{VERSION}.md",
             "config/default.config",
             "config/components.json",
             "config/dependencies.lock.json",
@@ -178,6 +218,24 @@ class AcceptanceTests(unittest.TestCase):
 
         return (build, python)
 
+    def test_reviewed_input_changes_invalidate_build(self):
+        for name in (
+            "requirements.txt",
+            "scripts/fixtures/atomic-T1033.LICENSE.txt",
+            "LICENSE",
+            "NOTICE",
+            "CHANGELOG.md",
+            f"docs/RELEASE_NOTES_v{VERSION}.md",
+        ):
+            with self.subTest(name=name):
+                root = self.root / Path(name).stem
+                root.mkdir()
+                with patch.object(self, "root", root):
+                    build, _ = self.fixture()
+                    (root / name).write_text("changed")
+                    with self.assertRaisesRegex(ValueError, "Source inputs changed"):
+                        package_release(root, build, "1" * 40)
+
     def test_source_change_prevents_packaging(self):
         build, _ = self.fixture()
         (self.root / "main.py").write_text("changed")
@@ -196,10 +254,48 @@ class AcceptanceTests(unittest.TestCase):
         ):
             release = package_release(self.root, build, "1" * 40)
 
-        self.assertEqual(verify_release(release)["status"], "passed")
+        verified = verify_release(release)
+        self.assertEqual(verified["status"], "passed")
+        self.assertEqual(verified["version"], VERSION)
+        for name in ("LICENSE", "NOTICE", "CHANGELOG.md", f"docs/RELEASE_NOTES_v{VERSION}.md"):
+            self.assertEqual((release / name).read_bytes(), (self.root / name).read_bytes())
         self.assertEqual(json.loads((release / "config/config.json").read_text()), {})
         self.assertTrue((release / "_internal-app/fixture.dll").exists())
         self.assertTrue((release / "_internal-setup/fixture.dll").exists())
+
+    def test_missing_versioned_notes_block_snapshot(self):
+        self.fixture()
+        (self.root / f"docs/RELEASE_NOTES_v{VERSION}.md").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing release notes"):
+            snapshot(self.root)
+
+    def test_only_reviewed_documentation_is_exported(self):
+        docs = self.root / "docs"
+        docs.mkdir()
+        (docs / "guide.md").write_text("guide")
+        build, python = self.fixture()
+        (docs / "local.json").write_text("local")
+        with patch("importlib.metadata.distributions", return_value=[]), patch.object(
+            sys, "base_prefix", str(python)
+        ):
+            release = package_release(self.root, build, "1" * 40)
+        self.assertEqual((release / "docs/guide.md").read_text(), "guide")
+        self.assertFalse((release / "docs/local.json").exists())
+
+    def test_distribution_rejects_sensitive_files(self):
+        from build_windows_acceptance import check_distribution_files
+
+        for name, data in (
+            ("test.PFX", b"fixture"),
+            (".env.local", b"fixture"),
+            ("notes.txt", b"x" * 65530 + b"-----BEGIN RSA PRIVATE KEY-----"),
+        ):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    check_distribution_files(self.root)
+                path.unlink()
 
     def test_bundle_collision_is_rejected(self):
         build, python = self.fixture()

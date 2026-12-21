@@ -3,7 +3,6 @@ import json
 import os
 import re
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 from uuid import uuid4
@@ -411,8 +410,11 @@ def prepare(
     if sys.platform != "win32" and _probe is None:
         return {"status": "blocked", "reason": "Preparing Windows dependencies requires Windows"}
 
-    if _probe is None and shutil.which("powershell.exe") is None:
-        return {"status": "blocked", "reason": "Windows PowerShell is required"}
+    if _probe is None:
+        from handlers.host_guard import powershell, require_member_or_standalone
+
+        require_member_or_standalone("Base module preparation")
+        powershell()
 
     if (project / "release-manifest.json").is_file() and (
         not (project / ".totenkahn-state").exists()

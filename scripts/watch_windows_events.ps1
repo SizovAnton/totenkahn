@@ -8,7 +8,10 @@ param(
 [string]$StopFile,
 
 [ValidateRange(0, 60)]
-[int]$PostRunWaitSeconds = 3
+[int]$PostRunWaitSeconds = 3,
+
+[ValidateRange(0, 2147483647)]
+[int]$ObservationParent = 0
 )
 
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -179,11 +182,25 @@ try {
     [Console]::Out.WriteLine($readyJson)
     [Console]::Out.Flush()
 
+    if ($ObservationParent -gt 0) {
+        $ownerProcess = Get-Process -Id $ObservationParent -ErrorAction Stop
+        $pulse = [System.Diagnostics.Stopwatch]::StartNew()
+    }
+
     $processed = 0
 
     $postRunTimer = $null
 
     while ($true) {
+        if ($ObservationParent -gt 0 -and $pulse.Elapsed.TotalSeconds -ge 5) {
+            if ($ownerProcess.HasExited) {
+                throw "Observation worker exited."
+            }
+            [Console]::Out.WriteLine('{"type":"heartbeat"}')
+            [Console]::Out.Flush()
+            $pulse.Restart()
+        }
+
         If ($null -eq $postRunTimer) {
             if (Test-Path -LiteralPath $StopFile -ErrorAction Stop) {
                 $postRunTimer = [System.Diagnostics.Stopwatch]::StartNew()

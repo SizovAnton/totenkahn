@@ -1,7 +1,5 @@
 from handlers.cli_help import HelpfulParser
 from displaying.results import emit_result
-import argparse
-import json
 from pathlib import Path
 from handlers.case_cli import resolve_case
 from handlers.case_store import load_case
@@ -51,6 +49,9 @@ def dispatch(project, arguments):
     verify.add_argument("bundle", type=Path)
     verify.add_argument("--json", action="store_true")
     args = parser.parse_args(arguments[1:])
+    from handlers.access import local
+
+    local("finding", args)
 
     if args.action == "add":
         finding = create_finding(

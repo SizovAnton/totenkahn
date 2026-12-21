@@ -1,6 +1,7 @@
+from contextlib import nullcontext
 import subprocess
 import os
-from queue import Queue, Empty
+from queue import Queue, Empty, Full
 from threading import Thread
 import time
 import json
@@ -13,10 +14,11 @@ from threading import Event
 from datetime import datetime, timezone
 from copy import deepcopy
 from shutil import copyfile
+from handlers.host_guard import powershell
 from handlers.atomic_lifecycle import AtomicLifecycle, LifecycleError
 from handlers.process_control import terminate_process
 from handlers.runtime_paths import runtime_config
-from handlers.telemetry import inspect as inspect_telemetry, TelemetryNotReady
+from handlers.telemetry import inspect as inspect_telemetry, TelemetryNotReady, worker_timing
 from handlers.events import process_events
 
 from handlers.file_handlers import load_csv_file
@@ -32,27 +34,55 @@ def run_managed_and_stop(lifecycle, stop_file, cancel_event):
         stop_file.touch()
 
 
-def collector_lines(collector, is_ready, *, timeout, manual=False):
-    messages = Queue()
+def collector_lines(collector, is_ready, *, timeout, manual=False, observation_stop=None):
+    messages = Queue(maxsize=256)
+    closed = Event()
+
+    def send(message):
+        while not closed.is_set():
+            try:
+                messages.put(message, timeout=0.2)
+                return True
+            except Full:
+                continue
+        return False
 
     def read():
         try:
             for line in collector.stdout:
-                messages.put(line)
+                if not send(line):
+                    return
         except Exception as exc:
-            messages.put(exc)
+            send(exc)
         finally:
-            messages.put(None)
+            send(None)
 
     Thread(target=read, daemon=True).start()
+    try:
+        yield from read_messages(messages, is_ready, timeout, manual, observation_stop)
+    finally:
+        closed.set()
+
+
+def read_messages(messages, is_ready, timeout, manual, observation_stop=None):
     started = time.monotonic()
     ready_at = None
+    last_message = started
+    stopping = None
 
     while True:
         now = time.monotonic()
 
         if is_ready() and ready_at is None:
             ready_at = now
+
+        if observation_stop is not None and ready_at is not None:
+            if now - last_message > 60:
+                raise TimeoutError("Observation collector stopped responding")
+            if stopping is None and observation_stop.exists():
+                stopping = now
+            if stopping is not None and now - stopping > 60:
+                raise TimeoutError("Observation collector did not stop")
 
         if ready_at is None and now - started > 60:
             raise TimeoutError("Collector readiness timed out")
@@ -71,10 +101,11 @@ def collector_lines(collector, is_ready, *, timeout, manual=False):
         if isinstance(line, Exception):
             raise line
 
+        last_message = now
         yield line
 
 
-def wait_for_manual_stop(stop_file: Path, cancel_event: Event) -> bool:
+def wait_for_manual_stop(stop_file: Path, cancel_event: Event, duration=None) -> bool | str:
     if sys.platform != "win32":
         raise RuntimeError("Manual live collection requires Windows")
 
@@ -83,9 +114,12 @@ def wait_for_manual_stop(stop_file: Path, cancel_event: Event) -> bool:
 
     import msvcrt
 
+    deadline = time.monotonic() + duration if duration is not None else None
     skip_special_key = False
 
     while not cancel_event.is_set():
+        if deadline is not None and time.monotonic() >= deadline:
+            return "duration"
         if msvcrt.kbhit():
             key = msvcrt.getwch()
 
@@ -106,9 +140,9 @@ def wait_for_manual_stop(stop_file: Path, cancel_event: Event) -> bool:
     return False
 
 
-def run_manual_and_stop(stop_file, cancel_event):
+def run_manual_and_stop(stop_file, cancel_event, duration=None):
     try:
-        return wait_for_manual_stop(stop_file, cancel_event)
+        return wait_for_manual_stop(stop_file, cancel_event, duration)
     finally:
         stop_file.touch()
 
@@ -195,11 +229,15 @@ def run_live_session(
     test_number=None,
     *,
     manual=False,
+    manual_duration=None,
+    observation=None,
     test_context=None,
     atomic_plan=None,
     approved=False,
     host_requirements=None,
 ):
+    if manual_duration is not None and (not manual or type(manual_duration) is not int or manual_duration < 1):
+        raise ValueError("Invalid manual duration")
     if test_context is not None and (not manual):
         raise ValueError("test_context requires manual mode")
 
@@ -215,7 +253,7 @@ def run_live_session(
         if sys.platform != "win32":
             raise RuntimeError("Manual live collection requires Windows")
 
-        if sys.stdin is None or not sys.stdin.isatty():
+        if observation is None and (sys.stdin is None or not sys.stdin.isatty()):
             raise RuntimeError("Manual mode requires an interactive console")
 
     if getattr(sys, "frozen", False):
@@ -241,7 +279,9 @@ def run_live_session(
         raise ValueError("Live collection requires rule-specific telemetry requirements")
 
     try:
-        host_report = inspect_telemetry(project_dir, host_requirements)
+        host_report = inspect_telemetry(
+            project_dir, host_requirements, background=observation is not None
+        )
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         raise TelemetryNotReady({"status": "blocked", "reason": str(exc)}) from exc
 
@@ -253,6 +293,8 @@ def run_live_session(
     session_dir = (
         Path(config.get("paths", {}).get("runs_dir", str(project_dir / "runs"))) / session_id
     )
+    if observation is not None:
+        session_dir = observation.folder / "segments" / session_id
     session_dir.mkdir(parents=True, exist_ok=False)
     stop_file = session_dir / "collector.stop"
     collector_path = project_dir / "scripts" / "watch_windows_events.ps1"
@@ -287,7 +329,7 @@ def run_live_session(
     collection = session_metadata["collection"]
     channels_json = json.dumps(channels, ensure_ascii=False)
     collector_command = [
-        "powershell.exe",
+        powershell(),
         "-NoProfile",
         "-NonInteractive",
         "-File",
@@ -297,6 +339,8 @@ def run_live_session(
         "-StopFile",
         str(stop_file),
     ]
+    if observation is not None:
+        collector_command.extend(["-PostRunWaitSeconds", "0", "-ObservationParent", str(os.getpid())])
     collected_events = []
     collector_ready = False
     scenario_future = None
@@ -326,12 +370,18 @@ def run_live_session(
 
             lifecycle.prepare()
 
-        with collector_log_path.open("w", encoding="utf-8") as collector_log:
-            with ThreadPoolExecutor(max_workers=1) as executor:
+        with collector_log_path.open("w", encoding="utf-8") as collector_log, (
+            (session_dir / "checkpoint.jsonl").open("x", encoding="utf-8") if observation is not None else nullcontext()
+        ) as checkpoint:
+            with (
+                worker_timing("collector") if observation is not None else nullcontext(),
+                ThreadPoolExecutor(max_workers=1) as executor,
+            ):
                 with subprocess.Popen(
                     collector_command,
                     stdout=subprocess.PIPE,
                     stderr=collector_log,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if observation else 0,
                     text=True,
                     encoding="utf-8",
                 ) as collector:
@@ -344,6 +394,7 @@ def run_live_session(
                             lambda: collector_ready,
                             timeout=atomic_plan["timeout_seconds"] + 60 if atomic_plan else 3600,
                             manual=manual,
+                            observation_stop=stop_file if observation is not None else None,
                         ):
                             message = json.loads(line)
 
@@ -372,12 +423,14 @@ def run_live_session(
                                 collection["ready_received_at"] = ready_received_at
                                 save_session_metadata(session_dir, session_metadata)
 
-                                if manual:
+                                if manual and observation is not None:
+                                    scenario_future = executor.submit(observation.wait, stop_file, cancel_event)
+                                elif manual:
                                     scenario_future = executor.submit(
-                                        run_manual_and_stop, stop_file, cancel_event
+                                        run_manual_and_stop, stop_file, cancel_event, manual_duration
                                     )
                                     print(
-                                        "Collector ready; perform the test from Kali/Parrot, then press Enter here to stop.",
+                                        "Collector ready. Press Enter to stop." + (f" Automatic stop after {manual_duration} seconds." if manual_duration else ""),
                                         flush=True,
                                     )
                                 else:
@@ -386,6 +439,9 @@ def run_live_session(
                                     )
                                     print("Collector ready; scenario started", flush=True)
 
+                                continue
+
+                            if observation is not None and collector_ready and message.get("type") == "heartbeat":
                                 continue
 
                             if message.get("type") != "event":
@@ -407,9 +463,14 @@ def run_live_session(
                             for prepared_event in prepared_events:
                                 prepared_event["raw_xml"] = raw_xml
 
+                            if observation is not None and checkpoint is not None:
+                                observation.checkpoint(checkpoint, line, len(prepared_events))
                             collected_events.extend(prepared_events)
 
-                        collector_returncode = collector.wait()
+                        if checkpoint is not None:
+                            checkpoint.flush()
+                            os.fsync(checkpoint.fileno())
+                        collector_returncode = collector.wait(timeout=60) if observation is not None else collector.wait()
                         collection["finished_at"] = datetime.now(timezone.utc).isoformat()
 
                         if collector_returncode != 0:
@@ -437,7 +498,7 @@ def run_live_session(
                 session_result = scenario_future.result()
 
                 if manual:
-                    if session_result is not True:
+                    if session_result is not True and session_result not in ("duration", "paused", "stop", "rotate"):
                         raise RuntimeError("Manual session ended without Enter confirmation")
 
                     execution_results = {
@@ -446,7 +507,8 @@ def run_live_session(
                         "test_context": test_context,
                         "status": "succeeded",
                         "channels": channels,
-                        "stop_reason": "enter",
+                        "stop_reason": "enter" if session_result is True else session_result,
+                        "duration_seconds": manual_duration,
                         "ready_received_at": ready_received_at,
                         "finished_at": datetime.now(timezone.utc).isoformat(),
                     }

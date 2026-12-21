@@ -18,7 +18,7 @@ from handlers.evidence import (
     preview_source,
 )
 from handlers.matching import field_check, validate_rule, report_handler
-from handlers.value_operations import number, advanced
+from handlers.value_operations import advanced
 from handlers.dump_analysis import analyze_dump
 from handlers.hunt_definition import evaluate, validate_expression
 from handlers.case_store import create_case, add_dataset, verify_case, export_case
@@ -42,7 +42,9 @@ class InputValueTests(unittest.TestCase):
 
     def ingest(self, name, content, reader_options=None):
         source = self.root / name
-        source.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+        source.write_bytes(
+            content if isinstance(content, bytes) else content.encode("utf-8")
+        )
         target = self.root / (name.replace(".", "-") + "-dataset")
         report = import_dump(
             ROOT, source, target, profile="generic-v1", reader_options=reader_options
@@ -52,7 +54,9 @@ class InputValueTests(unittest.TestCase):
 
     def csv_text(self, events=None, delimiter=","):
         output = io.StringIO(newline="")
-        writer = csv.DictWriter(output, fieldnames=list(self.event), delimiter=delimiter)
+        writer = csv.DictWriter(
+            output, fieldnames=list(self.event), delimiter=delimiter
+        )
         writer.writeheader()
         writer.writerows(events or [self.event])
 
@@ -71,7 +75,9 @@ second"""
             item["mapping"]["command_line"]["original_cell"],
             self.event["command_line"],
         )
-        self.assertEqual((dataset / report["files"][0]["stored"]).read_bytes(), raw.encode())
+        self.assertEqual(
+            (dataset / report["files"][0]["stored"]).read_bytes(), raw.encode()
+        )
 
     def test_tsv_utf16_bom(self):
         self.event["command_line"] = "перевірка"
@@ -142,7 +148,9 @@ short
             inspect_dataset(dataset, row_id=1)["items"][0]["event"]["command_line"],
             "NULL",
         )
-        dataset, _ = self.ingest("explicit.csv", self.csv_text(), {"null_value": "NULL"})
+        dataset, _ = self.ingest(
+            "explicit.csv", self.csv_text(), {"null_value": "NULL"}
+        )
         item = inspect_dataset(dataset, row_id=1)["items"][0]
         self.assertIsNone(item["event"]["command_line"])
         self.assertEqual(item["mapping"]["command_line"]["original_cell"], "NULL")
@@ -192,9 +200,15 @@ short
                 self.assertEqual(verify_dataset(dataset)["status"], "passed")
                 item = inspect_dataset(dataset, row_id=1)["items"][0]
                 self.assertEqual(item["locator"]["container"], "gzip")
-                self.assertEqual(item["event"]["command_line"], self.event["command_line"])
-                self.assertEqual((dataset / report["files"][0]["stored"]).read_bytes(), data)
-                (dataset / report["files"][0]["expanded"]["stored"]).write_bytes(b"changed")
+                self.assertEqual(
+                    item["event"]["command_line"], self.event["command_line"]
+                )
+                self.assertEqual(
+                    (dataset / report["files"][0]["stored"]).read_bytes(), data
+                )
+                (dataset / report["files"][0]["expanded"]["stored"]).write_bytes(
+                    b"changed"
+                )
                 self.assertEqual(verify_dataset(dataset)["status"], "failed")
 
     def test_gzip_crc_error_never_indexes_partial_payload(self):
@@ -223,7 +237,9 @@ short
         self.assertEqual(report["counts"]["accepted"], 0)
 
     def test_gzip_case_snapshot_verifies(self):
-        dataset, _ = self.ingest("events.csv.gz", gzip.compress(self.csv_text().encode()))
+        dataset, _ = self.ingest(
+            "events.csv.gz", gzip.compress(self.csv_text().encode())
+        )
         case = self.root / "case"
         create_case(case, "fixture", "description")
         add_dataset(case, dataset, None, "fixture")
@@ -245,7 +261,18 @@ short
         self.assertTrue(advanced("1e2", 100, "gte")["result"])
 
     def test_invalid_numeric_is_unknown(self):
-        for value in (True, None, "NaN", "Infinity", "0x10", "10ms", " 10 ", {}, [], "1e999999"):
+        for value in (
+            True,
+            None,
+            "NaN",
+            "Infinity",
+            "0x10",
+            "10ms",
+            " 10 ",
+            {},
+            [],
+            "1e999999",
+        ):
             with self.subTest(value=value):
                 self.assertIsNone(advanced(value, 1, "gt")["result"])
 
@@ -269,14 +296,14 @@ short
 
     def test_mixed_array_remains_unknown(self):
         check = field_check(["alpha", {}], "alpha", [])
-        self.assertTrue(check["result"])
+        self.assertIsNone(check["result"])
         self.assertTrue(check["unknown"])
 
     def test_explicit_null_vs_empty_missing_array(self):
         self.assertTrue(field_check(None, None, [])["result"])
         self.assertFalse(field_check("", None, [])["result"])
         self.assertFalse(field_check([None], None, [])["result"])
-        self.assertFalse(field_check(None, None, [], False)["result"])
+        self.assertIsNone(field_check(None, None, [], False)["result"])
         self.assertFalse(field_check([], "x", [])["result"])
 
     def rule(self, key="Score|gt", expected=10):
@@ -326,18 +353,29 @@ short
         self.assertTrue(result["Checks"]["selection"]["Score|gt"]["Unknown"])
 
     def test_hunt_shared_numeric_and_cidr(self):
-        for op, actual, expected in [("gt", "10.5", 10), ("cidr", "192.0.2.7", "192.0.2.0/24")]:
+        for op, actual, expected in [
+            ("gt", "10.5", 10),
+            ("cidr", "192.0.2.7", "192.0.2.0/24"),
+        ]:
             expression = {"field": "/value", "op": op, "value": expected}
             validate_expression(expression)
             self.assertTrue(evaluate(expression, {"value": actual}, {})["result"])
-            self.assertIsNone(evaluate({"not": expression}, {"value": "bad"}, {})["result"])
+            self.assertIsNone(
+                evaluate({"not": expression}, {"value": "bad"}, {})["result"]
+            )
 
     def test_hunt_array_quantifier_explicit(self):
         expr = {"field": "/value", "op": "gt", "value": 5}
         self.assertIsNone(evaluate(expr, {"value": [10, 2]}, {})["result"])
-        self.assertTrue(evaluate({**expr, "values": "any"}, {"value": [10, 2]}, {})["result"])
-        self.assertFalse(evaluate({**expr, "values": "all"}, {"value": [10, 2]}, {})["result"])
-        self.assertIsNone(evaluate({**expr, "values": "all"}, {"value": []}, {})["result"])
+        self.assertTrue(
+            evaluate({**expr, "values": "any"}, {"value": [10, 2]}, {})["result"]
+        )
+        self.assertFalse(
+            evaluate({**expr, "values": "all"}, {"value": [10, 2]}, {})["result"]
+        )
+        self.assertIsNone(
+            evaluate({**expr, "values": "all"}, {"value": []}, {})["result"]
+        )
         self.assertIsNone(
             evaluate({**expr, "values": "all"}, {"value": [10, "bad"]}, {})["result"],
         )
@@ -345,13 +383,20 @@ short
     def test_array_hunt_validation(self):
         for expression in (
             {"field": "/a", "op": "exists", "value": True, "values": "all"},
-            {"field": "/a", "op": "cidr", "value": "192.0.2.0/24", "case_sensitive": False},
+            {
+                "field": "/a",
+                "op": "cidr",
+                "value": "192.0.2.0/24",
+                "case_sensitive": False,
+            },
         ):
             with self.assertRaises(ValueError):
                 validate_expression(expression)
 
     def test_csv_analysis_and_preflight(self):
-        dataset, _ = self.ingest("events.csv.gz", gzip.compress(self.csv_text().encode()))
+        dataset, _ = self.ingest(
+            "events.csv.gz", gzip.compress(self.csv_text().encode())
+        )
         rule = self.root / "rule.yaml"
         rule.write_text(
             """title: values
@@ -396,7 +441,9 @@ detection:
         self.assertEqual(report["rules"][0]["counts"], {"match": 1})
         record = json.loads((self.root / "analysis/rule-0001/events.jsonl").read_text())
         check = record["engine_evaluation"]["Checks"]["selection"]["Score|gte"]
-        self.assertEqual(check["Value Checks"][0]["Elements"][0]["actual_normalized"], "10.5")
+        self.assertEqual(
+            check["Value Checks"][0]["Elements"][0]["actual_normalized"], "10.5"
+        )
 
     def test_gzip_finding_ci_is_portable(self):
         from handlers.finding_store import create_finding
@@ -404,7 +451,9 @@ detection:
         from handlers.ci import run_ci
         import shutil
 
-        dataset, _ = self.ingest("events.csv.gz", gzip.compress(self.csv_text().encode()))
+        dataset, _ = self.ingest(
+            "events.csv.gz", gzip.compress(self.csv_text().encode())
+        )
         case = self.root / "case"
         create_case(case, "fixture")
         add_dataset(case, dataset, label="fixture")
@@ -472,7 +521,10 @@ detection:
     def test_preflight_only_does_not_compare_values(self):
         from handlers.matching import value_supported
 
-        with patch("handlers.matching.scalar_check", side_effect=AssertionError("No comparison")):
+        with patch(
+            "handlers.matching.scalar_check",
+            side_effect=AssertionError("No comparison"),
+        ):
             self.assertTrue(value_supported("10", 1, ["gt"], True))
             self.assertTrue(value_supported(["alpha"], "beta", ["contains"], True))
 

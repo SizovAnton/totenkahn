@@ -1,4 +1,3 @@
-import hashlib
 
 from pathlib import Path
 import re
@@ -24,7 +23,7 @@ from handlers.component_inventory import (
 )
 from handlers.package_cache import verify_package_file
 from handlers.atomic_source import AtomicSource, load_catalog
-from handlers.package_extract import inspect_zip, extract_files
+from handlers.package_extract import extract_files
 from handlers.runtime_paths import (
     data_root,
     read_settings,
@@ -202,6 +201,9 @@ def prepare_resources(project, proposal, *, approved=False, root=None):
             "reason": "Selected resource preparation requires explicit consent",
         }
 
+    from handlers.host_guard import require_member_or_standalone
+
+    require_member_or_standalone("Selected resource preparation")
     root = data_root() if root is None else plain_path(root)
 
     with installation_lock(root / "dependency-operation"):

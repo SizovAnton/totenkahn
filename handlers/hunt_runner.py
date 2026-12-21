@@ -24,7 +24,9 @@ def scope_evaluation(definition, event, mapping, filters):
         if key in filters:
             checks.append(
                 evaluate(
-                    {"field": "/" + key, "op": "equals", "value": filters[key]}, event, mapping
+                    {"field": "/" + key, "op": "equals", "value": filters[key]},
+                    event,
+                    mapping,
                 ),
             )
 
@@ -34,7 +36,9 @@ def scope_evaluation(definition, event, mapping, filters):
             result = (
                 None
                 if actual is None
-                else actual >= filters[key] if key == "start" else actual <= filters[key]
+                else (
+                    actual >= filters[key] if key == "start" else actual <= filters[key]
+                )
             )
             checks.append(
                 {
@@ -71,7 +75,11 @@ def entities(event):
     pid = event.get("process_id")
 
     if host is not None and isinstance(guid, str) and guid:
-        process = {"host": host, "process_guid": guid, "basis": "observed_host_and_guid"}
+        process = {
+            "host": host,
+            "process_guid": guid,
+            "basis": "observed_host_and_guid",
+        }
     elif host is not None and type(pid) in {str, int} and (pid != ""):
         process = {
             "host": host,
@@ -128,7 +136,9 @@ def summarize(index, report, output):
             }
 
 
-def run_hunt(root, name, output, filters=None, progress=None):
+def run_hunt(root, name, output, filters=None, progress=None, *, report_level="full"):
+    if report_level not in ("full", "summary", "matches"):
+        raise ValueError("Invalid report level")
     root, output = (Path(root).resolve(), Path(output).resolve())
 
     if output.is_relative_to(root):
@@ -158,6 +168,7 @@ def run_hunt(root, name, output, filters=None, progress=None):
             "counts": {},
             "unknown_predicate_checks": 0,
             "pages": [],
+            "report_level": report_level,
             "entities": {},
             "limitations": verification["limitations"],
             "semantics": "typed_json_three_valued_v1",
@@ -193,7 +204,9 @@ def run_hunt(root, name, output, filters=None, progress=None):
                         for row in selected_rows(connection, selection, saved):
                             number += 1
                             event, mapping = (json.loads(row[4]), json.loads(row[7]))
-                            scope = scope_evaluation(hunt["definition"], event, mapping, filters)
+                            scope = scope_evaluation(
+                                hunt["definition"], event, mapping, filters
+                            )
                             evaluation = None
 
                             if scope["result"] is False:
@@ -211,9 +224,9 @@ def run_hunt(root, name, output, filters=None, progress=None):
                                 )
 
                             counts[decision] += 1
-                            report["unknown_predicate_checks"] += scope["unknown_checks"] + (
-                                evaluation["unknown_checks"] if evaluation else 0
-                            )
+                            report["unknown_predicate_checks"] += scope[
+                                "unknown_checks"
+                            ] + (evaluation["unknown_checks"] if evaluation else 0)
                             source = saved["sources"][row[2]]
                             record = {
                                 "result_id": number,
@@ -253,7 +266,14 @@ def run_hunt(root, name, output, filters=None, progress=None):
                             ]
                             index.execute(
                                 "INSERT INTO results VALUES(?,?,?,?,?,?,?,?,?)",
-                                (number, decision, row[1], event.get("time_utc"), *values, encoded),
+                                (
+                                    number,
+                                    decision,
+                                    row[1],
+                                    event.get("time_utc"),
+                                    *values,
+                                    encoded,
+                                ),
                             )
                             stream.write(encoded + "\n")
 
@@ -280,7 +300,11 @@ def run_hunt(root, name, output, filters=None, progress=None):
             report["hypothesis_result"] = (
                 "observed_in_evidence"
                 if counts["match"]
-                else "undetermined" if incomplete else "not_observed_in_evaluated_records"
+                else (
+                    "undetermined"
+                    if incomplete
+                    else "not_observed_in_evaluated_records"
+                )
             )
             missing_entities = any(
                 (
@@ -359,7 +383,10 @@ def inspect_scope(output, dimension, value=None, has_value=False, limit=50, afte
 
     database = output / "results.sqlite"
 
-    if database.is_symlink() or file_hash(database) != report["artifacts"]["results.sqlite"]:
+    if (
+        database.is_symlink()
+        or file_hash(database) != report["artifacts"]["results.sqlite"]
+    ):
         raise ValueError("Hunt evidence index changed")
 
     connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
@@ -391,10 +418,13 @@ def inspect_scope(output, dimension, value=None, has_value=False, limit=50, afte
             for identifier, encoded in rows[:limit]:
                 page = f"events-{(identifier - 1) // 100 + 1:04d}.html"
 
-                if page not in verified_pages:
-                    if (output / page).is_symlink() or file_hash(output / page) != report[
-                        "artifacts"
-                    ][page]:
+                if (
+                    report.get("report_level") != "summary"
+                    and page not in verified_pages
+                ):
+                    if (output / page).is_symlink() or file_hash(
+                        output / page
+                    ) != report["artifacts"][page]:
                         raise ValueError("Hunt evidence page changed")
 
                     verified_pages.add(page)
@@ -409,7 +439,11 @@ def inspect_scope(output, dimension, value=None, has_value=False, limit=50, afte
                         "time_utc": record["event"].get("time_utc"),
                         "source": record["source"],
                         "locator": record["locator"],
-                        "evidence_page": f"events-{(identifier - 1) // 100 + 1:04d}.html#event-{identifier}",
+                        "evidence_page": (
+                            None
+                            if report.get("report_level") == "summary"
+                            else f"events-{(identifier - 1) // 100 + 1:04d}.html#event-{identifier}"
+                        ),
                     },
                 )
 

@@ -7,7 +7,11 @@ def truth(value):
 
 
 def outcome(value):
-    return "Match" if value is True else "Unmatch" if value is False else "Skipped / not evaluated"
+    return (
+        "Match"
+        if value is True
+        else "Unmatch" if value is False else "Skipped / not evaluated"
+    )
 
 
 def literal(value, limit=140):
@@ -46,7 +50,9 @@ def field_sentence(name, check):
 
     modifiers = check.get("Modifiers")
 
-    if not isinstance(modifiers, list) or not all((isinstance(m, str) for m in modifiers)):
+    if not isinstance(modifiers, list) or not all(
+        (isinstance(m, str) for m in modifiers)
+    ):
         operation = "operator not recorded"
     else:
         operators = [m for m in modifiers if m != "all"]
@@ -63,14 +69,12 @@ def field_sentence(name, check):
         )
 
     if check.get("Unknown"):
-        return f"{description}. Some values are unsupported for the operator; no confirmed decision. See per-element checks."
+        return f"{description}. {check.get("Reason", "Missing or unsupported value")} No confirmed field decision."
 
     if isinstance(check.get("Actual"), list):
         mode += "; actual values checked individually (any element per expected value)"
 
-    return (
-        f"{description}. Check {operation} against {expected}{mode}: {truth(check.get('Matched'))}."
-    )
+    return f"{description}. Check {operation} against {expected}{mode}: {truth(check.get('Matched'))}."
 
 
 def explain_evaluation(evaluation):
@@ -100,7 +104,10 @@ def explain_evaluation(evaluation):
                 "summary": "The event logsource does not match the rule requirements. Field checks and the rule condition were not evaluated; this is Skipped, not Unmatch.",
                 "tree": node(
                     "Event decision: Skipped",
-                    [node("Logsource: False", failures), node("Fields / condition: not evaluated")],
+                    [
+                        node("Logsource: False", failures),
+                        node("Fields / condition: not evaluated"),
+                    ],
                 ),
                 "notes": [],
                 "complete": True,
@@ -117,9 +124,27 @@ def explain_evaluation(evaluation):
             return {
                 "summary": " ".join(unsupported) + " No confirmed rule decision.",
                 "tree": node(
-                    "Event decision: insufficient data", [node(text) for text in unsupported]
+                    "Event decision: insufficient data",
+                    [
+                        node("Logsource: compatible"),
+                        node("Field checks", [node(text) for text in unsupported]),
+                        node(
+                            "Blocks",
+                            [
+                                node(f"{name}: {truth(value)}")
+                                for name, value in evaluation.get(
+                                    "Block Results", {}
+                                ).items()
+                            ],
+                        ),
+                        node(
+                            f"Condition {literal(evaluation.get('Condition'))}: UNKNOWN; referenced data is incomplete"
+                        ),
+                    ],
                 ),
-                "notes": ["Unsupported values must not be treated as negative evidence."],
+                "notes": [
+                    "Missing or unsupported values must not be treated as negative evidence; NOT cannot turn UNKNOWN into MATCH."
+                ],
                 "complete": True,
             }
 
@@ -156,7 +181,9 @@ def explain_evaluation(evaluation):
         )
 
     if len(checks) > 2:
-        sentences.append(f"{len(checks) - 2} more blocks are available in recorded details.")
+        sentences.append(
+            f"{len(checks) - 2} more blocks are available in recorded details."
+        )
 
     budget = [80]
 
@@ -180,7 +207,9 @@ def explain_evaluation(evaluation):
                 or (type(blocks[name]) is not bool)
                 or (blocks[name] != value)
             ):
-                raise ValueError("Condition references do not agree with recorded block results.")
+                raise ValueError(
+                    "Condition references do not agree with recorded block results."
+                )
 
             fields = checks.get(name)
             children = []
@@ -190,9 +219,13 @@ def explain_evaluation(evaluation):
                     children.append(node(field_sentence(key, check)))
 
                 if len(fields) > 4:
-                    children.append(node(f"{len(fields) - 4} more checks: see recorded details"))
+                    children.append(
+                        node(f"{len(fields) - 4} more checks: see recorded details")
+                    )
 
-                known = [c.get("Matched") for c in fields.values() if isinstance(c, dict)]
+                known = [
+                    c.get("Matched") for c in fields.values() if isinstance(c, dict)
+                ]
 
                 if (
                     fields
@@ -208,7 +241,10 @@ def explain_evaluation(evaluation):
                 children.append(node("Field checks not recorded"))
 
             return (
-                node(f"Block {name}: {truth(value)} (all field checks required)", children),
+                node(
+                    f"Block {name}: {truth(value)} (all field checks required)",
+                    children,
+                ),
                 value,
             )
 
@@ -228,7 +264,9 @@ def explain_evaluation(evaluation):
                 raise ValueError("Recorded logical result is inconsistent.")
 
             requirement = (
-                "both operands required" if kind == "and" else "at least one operand sufficient"
+                "both operands required"
+                if kind == "and"
+                else "at least one operand sufficient"
             )
 
             return (
@@ -250,10 +288,14 @@ def explain_evaluation(evaluation):
             raise ValueError("Recorded condition result and event decision disagree.")
 
         if isinstance(source, dict) and source.get("Status") is False:
-            raise ValueError("Evaluated decision conflicts with the failed logsource check.")
+            raise ValueError(
+                "Evaluated decision conflicts with the failed logsource check."
+            )
 
         condition = (
-            literal(evaluation.get("Condition")) if "Condition" in evaluation else "not recorded"
+            literal(evaluation.get("Condition"))
+            if "Condition" in evaluation
+            else "not recorded"
         )
         sentences.append(
             f"Condition {condition}: {truth(result)}. Event decision: {outcome(result)}.",
@@ -276,11 +318,15 @@ def explain_evaluation(evaluation):
         )
 
     if not checks:
-        notes.append("Field checks were not recorded; field-level reasoning is unavailable.")
+        notes.append(
+            "Field checks were not recorded; field-level reasoning is unavailable."
+        )
         complete = False
 
     if complete and isinstance(evaluation.get("Condition"), str):
-        tree = node(f"Condition {literal(evaluation['Condition'])}: {truth(result)}", [tree])
+        tree = node(
+            f"Condition {literal(evaluation['Condition'])}: {truth(result)}", [tree]
+        )
 
     return {
         "summary": " ".join(sentences),
@@ -302,7 +348,9 @@ def render_explanation(evaluation):
 
         return "<li><span>" + escape(branch["label"]) + "</span>" + children + "</li>"
 
-    notes = "".join(('<p class="trace-note">' + escape(n) + "</p>" for n in model["notes"]))
+    notes = "".join(
+        ('<p class="trace-note">' + escape(n) + "</p>" for n in model["notes"])
+    )
 
     return (
         '<section class="decision-explanation" aria-label="Rule decision explanation"><p class="decision-summary">'
@@ -337,7 +385,10 @@ def terminal_explanation(evaluation, title="Rule decision explanation"):
         Text(model["summary"]),
         tree,
         *(Text(n, style="yellow") for n in model["notes"]),
-        Text("Event decision only; test expectations are evaluated separately.", style="dim"),
+        Text(
+            "Event decision only; test expectations are evaluated separately.",
+            style="dim",
+        ),
     )
 
 

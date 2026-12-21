@@ -26,14 +26,14 @@ jobs:
       BASELINE: ${{ inputs.baseline }}
       CANDIDATE: ${{ inputs.candidate }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ vars.TOTENKAHN_RULE_REPOSITORY || 'SizovAnton/totenkahn' }}
           ref: ${{ inputs.baseline }}
           path: engine
           persist-credentials: false
           token: ${{ secrets.TOTENKAHN_RULES_READ_TOKEN || github.token }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ vars.TOTENKAHN_RULE_REPOSITORY || 'SizovAnton/totenkahn' }}
           ref: ${{ inputs.candidate }}
@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           token: ${{ secrets.TOTENKAHN_RULES_READ_TOKEN || github.token }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
       - name: Offline gate before any endpoint action
@@ -60,13 +60,13 @@ jobs:
           data['files']['elastic_ci_contract.ps1'] = hashlib.sha256((root / 'elastic_ci_contract.ps1').read_bytes()).hexdigest()
           path.write_text(json.dumps(data, indent=2), encoding='utf-8')
           PYCODE
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: reviewed-live-rules
           path: rule-results/live-bundle/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: offline-rule-gate
@@ -83,7 +83,7 @@ jobs:
         shell: powershell
         working-directory: C:\TotenkahnServer\release-discover-ci
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: reviewed-live-rules
           path: ${{ runner.temp }}/totenkahn-reviewed-${{ github.run_id }}-${{ github.run_attempt }}

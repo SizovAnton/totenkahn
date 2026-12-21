@@ -1,22 +1,28 @@
 from pathlib import Path
 import json
 import argparse
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from handlers.file_handlers import load_sigma_rule
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rule", required=True, type=Path)
+    parser.add_argument(
+        "--session", type=Path, default=ROOT / "examples/regression/session",
+        help="Directory containing events.json. Defaults to the synthetic example.",
+    )
     args = parser.parse_args()
-    script_path = Path(__file__).resolve()
-    project_dir = script_path.parents[1]
-    events_path = project_dir / "correlation-check" / "events.json"
+    events_path = args.session / "events.json"
 
     with events_path.open("r", encoding="utf-8") as file:
         events = json.load(file)
 
-    rule_path = args.rule
-    rule = load_sigma_rule(rule_path)
+    load_sigma_rule(args.rule)
+    print("Session:", args.session)
     print("Event count:", len(events))
 
 

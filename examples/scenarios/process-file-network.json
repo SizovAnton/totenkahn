@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "process-file-network",
+  "description": "Process start, file creation and network event for the same source-scoped process",
+  "join": {
+    "kind": "process"
+  },
+  "order": "ordered",
+  "max_span_seconds": 60,
+  "steps": [
+    {
+      "id": "start",
+      "min_count": 1,
+      "where": {
+        "field": "/event_id",
+        "op": "equals",
+        "value": "1"
+      }
+    },
+    {
+      "id": "file",
+      "min_count": 1,
+      "where": {
+        "field": "/event_id",
+        "op": "equals",
+        "value": "11"
+      }
+    },
+    {
+      "id": "network",
+      "min_count": 1,
+      "where": {
+        "field": "/event_id",
+        "op": "equals",
+        "value": "3"
+      }
+    }
+  ]
+}

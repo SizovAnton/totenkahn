@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from handlers import case_store, file_operations as files
 from handlers.case_store import (
     create_case,
     load_case,
@@ -52,22 +53,161 @@ class CaseTests(unittest.TestCase):
 
     def attach(self, events=None, **kwargs):
         self.source.write_text(
-            "\n".join((json.dumps(e) for e in (events if events is not None else self.events))),
+            "\n".join(
+                (json.dumps(e) for e in (events if events is not None else self.events))
+            ),
         )
         import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
 
         return add_dataset(self.case, self.dataset, **kwargs)
 
     def timeline(self, **kwargs):
-        output = self.root / ("timeline-" + str(len(list(self.root.glob("timeline-*")))))
+        output = self.root / (
+            "timeline-" + str(len(list(self.root.glob("timeline-*"))))
+        )
         report = build_timeline(self.case, output, **kwargs)
         rows = (
-            [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
+            [
+                json.loads(line)
+                for line in (output / "events.jsonl").read_text().splitlines()
+            ]
             if (output / "events.jsonl").exists()
             else []
         )
 
         return (report, rows, output)
+
+    @staticmethod
+    def denied(code=5):
+        error = PermissionError(13, "simulated lock")
+        setattr(error, "winerror", code)
+        return error
+
+    def test_publication_retry_single_commit(self):
+        rename = files._rename_new
+        calls = []
+
+        def locked(source, destination):
+            calls.append(source)
+            if len(calls) <= 3:
+                raise self.denied((5, 32, 33)[len(calls) - 1])
+            rename(source, destination)
+
+        with patch.object(files, "_rename_new", side_effect=locked), patch("time.sleep") as wait:
+            self.attach()
+        self.assertEqual(wait.call_count, 3)
+        self.assertEqual(len(set(calls)), 1)
+        self.assertEqual(verify_case(self.case)["events"], 2)
+        self.assertEqual(len(load_case(self.case)["history"]), 2)
+
+    def test_publication_denied_preserves_original(self):
+        original = (self.case / "case.json").read_bytes()
+        with patch.object(files, "_rename_new", side_effect=self.denied()) as move, patch("time.sleep"):
+            with self.assertRaises(PermissionError) as caught:
+                self.attach()
+        self.assertEqual(move.call_count, 7)
+        detail = getattr(caught.exception, "file_operation")
+        self.assertEqual((detail["winerror"], detail["attempts"]), (5, 7))
+        self.assertEqual((self.case / "case.json").read_bytes(), original)
+        self.assertEqual(list(self.case.glob(".pending-*")), [])
+        self.assertTrue((self.dataset / "manifest.json").is_file())
+
+    def test_publication_collision_between_attempts(self):
+        rename = files._rename_new
+        paths = []
+
+        def collide(source, destination):
+            if not paths:
+                destination.mkdir()
+                paths.append(destination / "foreign")
+                paths[0].write_bytes(b"keep")
+                raise self.denied()
+            rename(source, destination)
+
+        with patch.object(files, "_rename_new", side_effect=collide), patch("time.sleep"):
+            with self.assertRaises(OSError):
+                self.attach()
+        self.assertEqual(paths[0].read_bytes(), b"keep")
+        self.assertEqual(load_case(self.case)["attachments"], [])
+
+    def test_publication_empty_destination_survives(self):
+        source, target = self.root / "source", self.root / "target"
+        source.mkdir()
+        target.mkdir()
+        original = files.identity(target)
+        with self.assertRaises(OSError):
+            files.publish_directory(source, target, files.identity(source))
+        self.assertTrue(source.is_dir())
+        self.assertEqual(files.identity(target), original)
+
+    def test_publication_changed_owner_during_rollback(self):
+        def replace(root, value, action, entry):
+            folder = root / entry["directory"]
+            folder.rename(self.root / "moved")
+            folder.mkdir()
+            (folder / "other").write_bytes(b"keep")
+            raise OSError("manifest failed")
+
+        with patch.object(case_store, "save_case", side_effect=replace):
+            with self.assertRaisesRegex(OSError, "manifest failed") as caught:
+                self.attach()
+        self.assertIn("Refusing", getattr(caught.exception, "rollback_error"))
+        self.assertEqual(next(self.case.glob("evidence/*/other")).read_bytes(), b"keep")
+        self.assertEqual(load_case(self.case)["attachments"], [])
+
+    def test_publication_error_after_commit(self):
+        save = case_store.save_case
+
+        def interrupted(*args):
+            save(*args)
+            raise KeyboardInterrupt
+
+        with patch.object(case_store, "save_case", side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                self.attach()
+        self.assertEqual(verify_case(self.case)["events"], 2)
+
+    def test_publication_abrupt_exit_before_manifest(self):
+        self.source.write_text(json.dumps(self.events[0]))
+        import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
+        before = (self.case / "case.json").read_bytes()
+        script = (
+            "import os,sys; from handlers import case_store as c; "
+            "c.save_case=lambda *args: os._exit(47); c.add_dataset(*sys.argv[1:])"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", script, str(self.case), str(self.dataset)],
+            cwd=ROOT, timeout=30, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 47, result.stderr)
+        self.assertEqual((self.case / "case.json").read_bytes(), before)
+        self.assertTrue((self.case / ".case.lock").exists())
+        self.assertTrue(verify_case(self.case)["limitations"][0]["unregistered_directories"])
+        self.assertTrue(next(self.case.glob("evidence/*/dataset/manifest.json")).is_file())
+
+    def test_publication_manifest_denied_rollback(self):
+        replace = files.os.replace
+        before = (self.case / "case.json").read_bytes()
+
+        def locked(source, target):
+            if target == self.case / "case.json":
+                raise self.denied()
+            replace(source, target)
+
+        with patch.object(files.os, "replace", side_effect=locked), patch("time.sleep"):
+            with self.assertRaises(PermissionError):
+                self.attach()
+        self.assertEqual((self.case / "case.json").read_bytes(), before)
+        self.assertFalse(list((self.case / "evidence").iterdir()))
+
+    def test_summary_retains_timeline_records(self):
+        self.attach()
+        _, full, _ = self.timeline()
+        report, rows, out = self.timeline(report_level="summary")
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(rows, full)
+        self.assertEqual(len(rows), 2)
+        self.assertFalse(list(out.glob("events-*.html")))
 
     def test_create_refuses_overwrite_and_empty_title(self):
         with self.assertRaises(FileExistsError):
@@ -211,7 +351,9 @@ class CaseTests(unittest.TestCase):
         self.source.write_text(json.dumps(self.events[0]))
         import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
 
-        with patch("handlers.case_store.copy_checked", side_effect=OSError("disk full")):
+        with patch(
+            "handlers.case_store.copy_checked", side_effect=OSError("disk full")
+        ):
             with self.assertRaises(OSError):
                 add_dataset(self.case, self.dataset)
 
@@ -238,7 +380,9 @@ class CaseTests(unittest.TestCase):
             export_case(moved, archive)
 
     def test_html_escape_and_pagination(self):
-        self.attach([self.event("2026-11-18T10:00:00Z", "<script>alert(1)</script>")] * 101)
+        self.attach(
+            [self.event("2026-11-18T10:00:00Z", "<script>alert(1)</script>")] * 101
+        )
         report, _, output = self.timeline()
         self.assertEqual(len(report["pages"]), 2)
         html = (output / "events-0001.html").read_text()
@@ -249,7 +393,9 @@ class CaseTests(unittest.TestCase):
         self.source.write_text(json.dumps(self.events[0]))
         import_dump(ROOT, self.source, self.dataset, profile="generic-v1")
 
-        with patch("handlers.case_store.save_case", side_effect=OSError("publication failed")):
+        with patch(
+            "handlers.case_store.save_case", side_effect=OSError("publication failed")
+        ):
             with self.assertRaises(OSError):
                 add_dataset(self.case, self.dataset)
 
@@ -293,13 +439,23 @@ invalid""")
 
     def test_cli_without_bootstrap(self):
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "main.py"), "case", "show", str(self.case), "--json"],
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "main.py"),
+                "case",
+                "show",
+                str(self.case),
+                "--json",
+            ],
             capture_output=True,
             text=True,
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["case"]["title"], "Synthetic investigation")
+        self.assertEqual(
+            json.loads(result.stdout)["case"]["title"], "Synthetic investigation"
+        )
 
 
 if __name__ == "__main__":

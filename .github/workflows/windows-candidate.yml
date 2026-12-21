@@ -11,10 +11,10 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
       - name: Build and accept core executable behavior
@@ -29,7 +29,11 @@ jobs:
           $builds = @(Get-ChildItem -LiteralPath build -Directory -Filter 'windows-*')
           if ($builds.Count -ne 1) { throw 'Expected exactly one build in clean checkout' }
           $build = $builds[0].FullName
-          python -B scripts/package_ci_release.py --build-dir "$build" --output-dir delivery
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Checkout does not match workflow SHA' }
+          git diff --exit-code --quiet HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked inputs changed during build' }
+          & "$build/venv/Scripts/python.exe" -B scripts/package_ci_release.py --build-dir "$build" --output-dir delivery --expected-commit "$env:GITHUB_SHA"
           exit $LASTEXITCODE
       - name: Reviewed delivery identifiers
         run: |
@@ -40,13 +44,17 @@ jobs:
             "Source reference: $($review.source_commit)",
             "Release ID / manifest SHA-256: $($review.release_id)",
             "Acceptance: $($review.acceptance_status)",
+            "Campaign controls: $($review.gates.campaign.status)",
+            "Performance: $($review.gates.performance.status)",
+            "Detection cases: $($review.gates.detection.cases)",
+            "Limitations to review: $(@($review.limitations).Count)",
             'ZIP SHA-256:',
             (Get-Content -LiteralPath delivery/SHA256SUMS -Raw),
             'Review build limitations and provenance before transferring. Server offline acceptance and explicit activation are separate operations.',
             'See docs/CONTROLLED_DELIVERY.md. No server deployment occurred in this build.'
           ) | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: Candidate bundle
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: totenkahn-windows-candidate-${{ github.sha }}
           path: delivery/
@@ -54,7 +62,7 @@ jobs:
           retention-days: 30
       - name: Preserve build diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -62,6 +70,8 @@ jobs:
             build/windows-*/*report.json
             build/windows-*/source-checks/
             build/windows-*/quality/
+            build/windows-*/gates/
+            build/windows-*/source-inputs.json
             build/windows-*/acceptance/*.json
             build/windows-*/acceptance/*.txt
             build/windows-*/ci/

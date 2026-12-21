@@ -1,8 +1,6 @@
-import os
 import json
 import sys
 from rich import box
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -41,7 +39,10 @@ STATUSES = {
     "pass": ("PASS", "green"),
     "fail": ("FAIL", "red"),
     "observed_in_evidence": ("OBSERVED IN EVIDENCE", "green"),
-    "not_observed_in_evaluated_records": ("NOT OBSERVED IN EVALUATED RECORDS", "yellow"),
+    "not_observed_in_evaluated_records": (
+        "NOT OBSERVED IN EVALUATED RECORDS",
+        "yellow",
+    ),
     "undetermined": ("UNDETERMINED", "yellow"),
     "incomplete": ("INCOMPLETE", "yellow"),
 }
@@ -70,15 +71,25 @@ LABELS = {
 def clean(value):
     return "".join(
         (
-            f"\\u{ord(c):04x}" if ((ord(c) < 32 and c not in """
-	""") or (ord(c) == 127) or (c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")) else c
+            (
+                f"\\u{ord(c):04x}"
+                if (
+                    (ord(c) < 32 and c not in """
+	""")
+                    or (ord(c) == 127)
+                    or (c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+                )
+                else c
+            )
             for c in str(value)
         ),
     )
 
 
 def interactive(stream):
-    return stream is not None and bool(getattr(stream, "isatty", lambda: False)())
+    from displaying.console import is_terminal
+
+    return is_terminal(stream)
 
 
 def label_text(key):
@@ -95,25 +106,50 @@ def value_text(value, key="", limit=600):
 
     if (
         key.lower().replace(" ", "_")
-        in {"status", "decision", "comparison", "result", "hypothesis_result", "scope_status"}
+        in {
+            "status",
+            "decision",
+            "comparison",
+            "result",
+            "hypothesis_result",
+            "scope_status",
+        }
     ) and isinstance(value, str):
         text, style = STATUSES.get(value.lower().replace(" ", "_"), (text, "cyan"))
-    elif key.lower().replace(" ", "_") in {"matched", "selection", "field_present", "result"}:
-        style = "green" if value is True else "yellow" if value is False or value is None else ""
+    elif key.lower().replace(" ", "_") in {
+        "matched",
+        "selection",
+        "field_present",
+        "result",
+    }:
+        style = (
+            "green"
+            if value is True
+            else "yellow" if value is False or value is None else ""
+        )
     elif key in {"reason", "error_type"}:
         style = "yellow"
 
     if len(text) > limit:
         text = (
-            text[:limit] + f" ... [{len(text) - limit} more characters; full value in JSON/report]"
+            text[:limit]
+            + f" ... [{len(text) - limit} more characters; full value in JSON/report]"
         )
 
     return Text(text, style=style)
 
 
 def render_result(payload, title, console, *, full=False, legend=True):
+    from displaying.fleet_view import heading as fleet_heading, snapshot
+
+    if not full and isinstance(payload, dict):
+        view = snapshot(title, payload, console.width)
+        if view is not None:
+            console.print(view)
+            console.print(Text("Use --json for full details.", style="dim"))
+            return
     status = payload.get("status") if isinstance(payload, dict) else None
-    heading = Text(clean(title), style="bold cyan")
+    heading = fleet_heading(title)
 
     if status is not None:
         heading.append("  |  ")
@@ -140,7 +176,10 @@ def render_result(payload, title, console, *, full=False, legend=True):
 
             if not full and depth >= 7:
                 parent.add(
-                    Text(label_text(key) + ": details available in JSON/report", style="dim")
+                    Text(
+                        label_text(key) + ": details available in JSON/report",
+                        style="dim",
+                    )
                 )
                 omitted[0] = True
 
@@ -155,12 +194,21 @@ def render_result(payload, title, console, *, full=False, legend=True):
                 else [(str(i + 1), item) for i, item in enumerate(value)]
             )
 
+            if key in ("hosts", "event_types") and isinstance(value, list) and all(
+                isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], int)
+                for pair in value
+            ):
+                entries = [(clean(str(name)) if name is not None else "unknown", count)
+                           for name, count in value]
             for child_key, child in entries[:entry_limit]:
                 node(branch, str(child_key), child, depth + 1)
 
             if len(entries) > entry_limit:
                 branch.add(
-                    Text(f"... {len(entries) - 12} more entries; see JSON/report", style="yellow"),
+                    Text(
+                        f"... {len(entries) - 12} more entries; see JSON/report",
+                        style="yellow",
+                    ),
                 )
                 omitted[0] = True
         else:
@@ -168,7 +216,11 @@ def render_result(payload, title, console, *, full=False, legend=True):
             line = Text(
                 label_text(key) + ": ",
                 style=key_style
-                or ("bold" if key in {"field", "condition", "path", "report", "html"} else ""),
+                or (
+                    "bold"
+                    if key in {"field", "condition", "path", "report", "html"}
+                    else ""
+                ),
             )
             line.append_text(value_text(value, key, limit=sys.maxsize if full else 600))
             parent.add(line)
@@ -196,7 +248,9 @@ def render_result(payload, title, console, *, full=False, legend=True):
 
     for key, value in payload.items():
         if isinstance(value, (dict, list)):
-            root = Tree(Text(label_text(str(key)), style="bold cyan"), guide_style="blue")
+            root = Tree(
+                Text(label_text(str(key)), style="bold cyan"), guide_style="blue"
+            )
             entries = (
                 list(value.items())
                 if isinstance(value, dict)
@@ -211,7 +265,10 @@ def render_result(payload, title, console, *, full=False, legend=True):
 
             if len(entries) > entry_limit:
                 root.add(
-                    Text(f"... {len(entries) - 12} more entries; see JSON/report", style="yellow")
+                    Text(
+                        f"... {len(entries) - 12} more entries; see JSON/report",
+                        style="yellow",
+                    )
                 )
                 omitted[0] = True
 
@@ -255,16 +312,9 @@ def emit_result(
 
         return
 
-    from displaying.console import configure_standard_streams
+    from displaying.console import create_console
 
-    configure_standard_streams()
-    console = Console(
-        file=stream,
-        legacy_windows=False,
-        highlight=False,
-        markup=False,
-        color_system=None if "NO_COLOR" in os.environ else "auto",
-    )
+    console = create_console(stream)
     render_result(
         human_payload if human_payload is not None else payload,
         title,

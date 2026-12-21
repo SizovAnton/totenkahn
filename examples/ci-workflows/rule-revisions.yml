@@ -22,27 +22,49 @@ jobs:
       BASELINE: ${{ github.event.pull_request.base.sha || inputs.baseline }}
       CANDIDATE: ${{ github.event.pull_request.head.sha || inputs.candidate }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Require immutable commit IDs before checkout
+        shell: bash
+        run: |
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
           path: engine
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || inputs.candidate }}
           path: revisions
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
       - name: Install reviewed engine dependencies
         run: python -m pip install PyYAML==6.0.3 rich==15.0.0
       - name: Evaluate candidate data with baseline engine and expectations
         run: python -B engine/scripts/run_rule_ci.py --repo revisions --baseline "$BASELINE" --candidate "$CANDIDATE" --output-dir rule-results
+      - name: Summarize versioned decision
+        if: always()
+        shell: pwsh
+        run: |
+          "## Rule revision decision" >> $env:GITHUB_STEP_SUMMARY
+          if (Test-Path -LiteralPath rule-results/report.json) {
+            $report = Get-Content -LiteralPath rule-results/report.json -Raw | ConvertFrom-Json
+            $decision = $report.decision
+            if ($decision -notmatch '^[a-z_]{1,48}$') { throw 'Invalid decision' }
+            "Decision - $decision" >> $env:GITHUB_STEP_SUMMARY
+            if ($report.counts) {
+              "Cases $([int]$report.counts.cases), regressed $([int]$report.counts.regressed), not met $([int]$report.counts.not_met), insufficient $([int]$report.counts.insufficient)." >> $env:GITHUB_STEP_SUMMARY
+            }
+          } else {
+            "Missing decision report. Check the first failing step." >> $env:GITHUB_STEP_SUMMARY
+            exit 1
+          }
       - name: Preserve reports and revision snapshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rule-revisions-${{ github.run_id }}-${{ github.run_attempt }}
           path: rule-results/

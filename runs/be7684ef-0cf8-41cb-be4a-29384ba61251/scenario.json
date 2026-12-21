@@ -1,9 +1,0 @@
-{
-  "exit_code": 0,
-  "technique": "T1087.001",
-  "execution_log": "C:\\Test Env\\dvp-live-check\\scripts\\runs\\1f64dbbc-62fa-43b0-862a-5455f4b4b6c1\\execution.csv",
-  "diagnostic_log": "C:\\Test Env\\dvp-live-check\\scripts\\runs\\1f64dbbc-62fa-43b0-862a-5455f4b4b6c1\\diagnostic.log",
-  "test_guid": "80887bec-5a9b-4efc-a81d-f83eb2eb32ab",
-  "status": "succeeded",
-  "run_id": "1f64dbbc-62fa-43b0-862a-5455f4b4b6c1"
-}

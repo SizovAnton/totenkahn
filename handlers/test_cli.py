@@ -12,6 +12,7 @@ from handlers.dependency_cli import confirm, ensure_ready
 from handlers.file_handlers import load_sigma_rule, load_manual_test_context, load_test_case
 from handlers.matching import validate_rule, validate_live_logsource
 from handlers.runtime_paths import runtime_config
+from handlers.workload import seconds
 
 
 def parser_for_tests():
@@ -24,19 +25,44 @@ def parser_for_tests():
     for mode in ("auto", "manual", "replay"):
         child = modes.add_parser(
             mode,
+            prog="totenkahn test replay" if mode == "replay" else "totenkahn " + mode,
             description={
-                "auto": "Required: --rule and --technique ID NUMBER. Checks telemetry, prepares selected resources with consent, then asks to execute Atomic.",
-                "manual": "Required: --rule. Checks telemetry, then collects until Enter while you perform the action. Atomic is not required.",
-                "replay": "Required: --rule and --session. Evaluates saved evidence; no collection, Atomic installation or host changes.",
+                "auto": (
+                    'Required: --rule and --technique ID NUMBER. Checks telemetry, prepares '
+                    'selected resources with consent, then asks to execute Atomic.'
+                ),
+                "manual": (
+                    'Required: --rule. Collects until Enter or the optional duration after '
+                    'checking telemetry. Atomic is not required.'
+                ),
+                "replay": (
+                    'Required: --rule and --session. Evaluates saved evidence; no collection, '
+                    'Atomic installation or host changes.'
+                ),
             }[mode],
         )
-        child.epilog = (
-            (child.epilog or "")
-            + "\n\nWorkflow: validate inputs -> inspect readiness -> request scoped consent if needed -> run -> report.\nUse -y/--yes to approve all scenario confirmations, or scoped --approve-* flags for individual actions. No terminal input without approval: the action stops. Manual collection still waits for Enter to stop.\nWindows PowerShell: Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force\nThis session setting must comply with host policy; the platform does not override it."
+        child.epilog = (child.epilog or "") + (
+            '\n'
+            '\n'
+            'Workflow: validate inputs -> inspect readiness -> request scoped consent if '
+            'needed -> run -> report.\n'
+            'Use -y/--yes to approve all scenario confirmations, or scoped --approve-* flags '
+            'for individual actions. No terminal input without approval: the action stops. '
+            'Manual collection stops on Enter or at the optional duration.\n'
+            'Windows PowerShell: Set-ExecutionPolicy -Scope Process -ExecutionPolicy '
+            'RemoteSigned -Force\n'
+            'This session setting must comply with host policy; the platform does not '
+            'override it.'
         )
         child.add_argument(
-            "-y", "--yes", action="store_true",
-            help="Approve all confirmation prompts for this scenario: dependencies, telemetry changes and selected Atomic execution. Does not enable prerequisite installation, cleanup or accept the Sysmon EULA.",
+            "-y",
+            "--yes",
+            action="store_true",
+            help=(
+                'Approve all confirmation prompts for this scenario: dependencies, telemetry '
+                'changes and selected Atomic execution. Does not enable prerequisite '
+                'installation, cleanup or accept the Sysmon EULA.'
+            ),
         )
         child.add_argument(
             "-v",
@@ -90,6 +116,22 @@ def parser_for_tests():
             )
 
         if mode == "manual":
+            child.add_argument(
+                "--background",
+                action="store_true",
+                help=(
+                    'Detach after readiness checks. Use session list/status/pause/resume/stop. '
+                    'Duration counts active observation only.'
+                ),
+            )
+            child.add_argument(
+                "--duration",
+                type=seconds,
+                help=(
+                    'Optional observation period from collector readiness (30s, 15m, 12h, 3d). '
+                    'Default: until Enter in foreground or session stop in background.'
+                ),
+            )
             child.add_argument(
                 "--test-context",
                 type=Path,
@@ -166,6 +208,16 @@ def require_passed(report, stage, *, verbosity=0):
 def prepare_invocation(project, argv):
     parser = parser_for_tests()
     args = parser.parse_args(argv)
+    from handlers.access import current
+
+    from handlers.manual_console import progress
+
+    manual = args.mode == "manual" and not args.plan
+    with progress("Access check", manual):
+        rights = current()
+        rights.require(args.mode, write=True)
+    if getattr(args, "prepare_prereqs", False):
+        rights.require("admin")
 
     if args.yes:
         if args.mode in {"auto", "manual"}:
@@ -190,7 +242,8 @@ def prepare_invocation(project, argv):
                 f"Sigma rule file not found: {args.rule}. Current directory: {Path.cwd()}. Supply an existing YAML path."
             )
 
-        rule = load_sigma_rule(args.rule)
+        with progress("Reading Sigma rule", manual):
+            rule = load_sigma_rule(args.rule)
 
         if not isinstance(rule, dict):
             parser.error("Sigma rule must be a YAML object")
@@ -220,7 +273,8 @@ def prepare_invocation(project, argv):
                     "Live collection requires Windows. Use test replay or dump analysis for saved evidence."
                 )
 
-            config = runtime_config(project)
+            with progress("Loading runtime configuration", manual):
+                config = runtime_config(project)
 
             try:
                 validate_live_logsource(rule, config)
@@ -249,7 +303,8 @@ def prepare_invocation(project, argv):
             elif args.test_context:
                 load_manual_test_context(args.test_context)
 
-            proposal = telemetry.inspect(project, requirements)
+            with progress("Telemetry inspection (45s probe budget)", manual):
+                proposal = telemetry.inspect(project, requirements)
 
             if args.plan:
                 report = {
@@ -271,6 +326,9 @@ def prepare_invocation(project, argv):
                 checked(proposal, "Telemetry blocked")
 
             if args.mode == "auto":
+                from handlers.host_guard import require_member_or_standalone
+
+                require_member_or_standalone("Atomic preparation")
                 checked(
                     ensure_ready(
                         project,
@@ -353,6 +411,7 @@ def prepare_invocation(project, argv):
                         "Telemetry",
                     )
 
+                rights.require("admin")
                 if not confirm(
                     "Apply the displayed host-wide telemetry changes?", args.approve_telemetry
                 ):
@@ -375,10 +434,17 @@ def prepare_invocation(project, argv):
                     "Telemetry preparation",
                 )
 
-            checked(telemetry.inspect(project, requirements), "Telemetry readiness")
+            if not manual or proposal["status"] != "passed":
+                with progress("Rechecking telemetry (45s probe budget)", manual):
+                    proposal = telemetry.inspect(project, requirements)
+            checked(proposal, "Telemetry readiness")
             result = ["--rule", str(args.rule), "--" + args.mode]
 
             if args.mode == "manual":
+                if args.background:
+                    result.append("--manual-background")
+                if args.duration is not None:
+                    result += ["--manual-duration", str(args.duration)]
                 if args.test_context:
                     result += ["--test-context", str(args.test_context)]
             else:
@@ -404,12 +470,17 @@ def prepare_invocation(project, argv):
             result.append("--show-correlation")
 
         return result
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        emit_result(
+            {"status": "error", "stage": "preflight", "reason": str(exc)},
+            "Execution / preflight",
+            verbosity=args.verbose,
+        )
+        raise SystemExit(2) from exc
     except (
-        OSError,
         ValueError,
         KeyError,
         TypeError,
         RuntimeError,
-        subprocess.TimeoutExpired,
     ) as exc:
         parser.error(str(exc))

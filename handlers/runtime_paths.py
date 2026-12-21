@@ -1,5 +1,6 @@
 import json
 import os
+from handlers.file_operations import replace_file
 import sys
 from pathlib import Path
 import tempfile
@@ -69,7 +70,7 @@ def write_settings(root, data):
             stream.flush()
             os.fsync(stream.fileno())
 
-        os.replace(temporary, path)
+        replace_file(temporary, path)
         temporary = None
     finally:
         if temporary:

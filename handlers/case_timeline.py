@@ -1,3 +1,4 @@
+from reporting.security import STATIC_POLICY
 from html import escape
 import json
 from pathlib import Path
@@ -36,7 +37,9 @@ def timeline_filters(filters):
 
 def accepts(event, filters):
     for key in ("host", "user", "process_id"):
-        if key in filters and (event.get(key) is None or str(event[key]) != filters[key]):
+        if key in filters and (
+            event.get(key) is None or str(event[key]) != filters[key]
+        ):
             return False
 
     timestamp = event.get("time_utc")
@@ -50,7 +53,9 @@ def accepts(event, filters):
     return True
 
 
-def build_timeline(root, output, filters=None, progress=None):
+def build_timeline(root, output, filters=None, progress=None, *, report_level="full"):
+    if report_level not in ("full", "summary"):
+        raise ValueError("Invalid report level")
     root, output = (Path(root).resolve(), Path(output).resolve())
 
     if output.is_relative_to(root):
@@ -75,6 +80,7 @@ def build_timeline(root, output, filters=None, progress=None):
             "unknown_time": 0,
             "excluded": 0,
             "pages": [],
+            "report_level": report_level,
             "limitations": verification["limitations"],
             "scope": "Chronological evidence view; ordering does not establish causation, process identity or a threat verdict",
         }
@@ -88,7 +94,9 @@ def build_timeline(root, output, filters=None, progress=None):
             notes_by_event = {}
 
             for note in case["notes"]:
-                notes_by_event.setdefault((note["attachment"], note["row"]), []).append(note)
+                notes_by_event.setdefault((note["attachment"], note["row"]), []).append(
+                    note
+                )
 
             for attachment in case["attachments"]:
                 if progress:
@@ -115,7 +123,9 @@ def build_timeline(root, output, filters=None, progress=None):
                             "row_id": row[0],
                             "event_id": row[1],
                             "time_utc": event.get("time_utc"),
-                            "time_status": "known" if event.get("time_utc") else "unknown",
+                            "time_status": (
+                                "known" if event.get("time_utc") else "unknown"
+                            ),
                             "event": event,
                             "raw": row[5],
                             "locator": json.loads(row[6]),
@@ -159,7 +169,9 @@ def build_timeline(root, output, filters=None, progress=None):
             verify_case(root)
             report["status"] = (
                 "needs_verification"
-                if not report["events"] or report["unknown_time"] or report["limitations"]
+                if not report["events"]
+                or report["unknown_time"]
+                or report["limitations"]
                 else "passed"
             )
         except KeyboardInterrupt:
@@ -168,7 +180,9 @@ def build_timeline(root, output, filters=None, progress=None):
                 reason="Timeline interrupted; available records are incomplete",
             )
         except Exception as exc:
-            report.update(status="error", reason=str(exc), error_type=type(exc).__name__)
+            report.update(
+                status="error", reason=str(exc), error_type=type(exc).__name__
+            )
         finally:
             try:
                 index.commit()
@@ -210,8 +224,10 @@ def write_timeline(index, report, output):
             for (encoded,) in index.execute(
                 "SELECT record FROM timeline ORDER BY unknown,time_utc,attachment,row_id"
             ):
-                record = json.loads(encoded)
                 stream.write(encoded + "\n")
+                if report["report_level"] == "summary":
+                    continue
+                record = json.loads(encoded)
 
                 if count % 100 == 0:
                     if page is not None:
@@ -222,7 +238,7 @@ def write_timeline(index, report, output):
                     report["pages"].append(name)
                     page = (output / name).open("x", encoding="utf-8")
                     page.write(
-                        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Case timeline</title>'
+                        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>Case timeline</title>'
                         + STYLE
                         + '<body><a href="report.html">Case summary</a>',
                     )
@@ -230,7 +246,10 @@ def write_timeline(index, report, output):
                 if page is None:
                     raise RuntimeError("Timeline page missing")
 
-                label = record["time_utc"] or "UNKNOWN TIME — not placed in chronological order"
+                label = (
+                    record["time_utc"]
+                    or "UNKNOWN TIME — not placed in chronological order"
+                )
                 page.write(
                     "<article><h2>"
                     + escape(label)
@@ -268,18 +287,30 @@ def write_timeline(index, report, output):
 
 def write_summary(report, case, output):
     html = (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>totenkahn case</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8">' + STATIC_POLICY + '<title>totenkahn case</title>'
         + STYLE
         + "<body><h1>"
         + escape(case["title"])
         + "</h1>"
     )
-    html += "<p>Status: " + escape(report["status"]) + "</p><p>" + escape(report["scope"]) + "</p>"
-    html += render_value({k: v for k, v in report.items() if k != "artifacts"})
-    html += "<h2>Evidence pages</h2>" + " ".join(
-        ('<a href="' + name + '">' + str(i) + "</a>" for i, name in enumerate(report["pages"], 1)),
+    html += (
+        "<p>Status: "
+        + escape(report["status"])
+        + "</p><p>"
+        + escape(report["scope"])
+        + "</p>"
     )
-    html += "<h2>Analyst annotations (not observed events)</h2>" + render_value(case["notes"])
+    html += render_value({k: v for k, v in report.items() if k != "artifacts"})
+    html += "<p>HTML detail: " + escape(report["report_level"]) + "</p>"
+    html += "<h2>Evidence pages</h2>" + " ".join(
+        (
+            '<a href="' + name + '">' + str(i) + "</a>"
+            for i, name in enumerate(report["pages"], 1)
+        ),
+    )
+    html += "<h2>Analyst annotations (not observed events)</h2>" + render_value(
+        case["notes"]
+    )
     html += "<h2>Case activity history</h2>" + render_value(case["history"])
     html += '<p><a href="report.json">JSON report</a>; complete event records: events.jsonl. Exact originals are stored in the case.</p></body></html>'
     (output / "report.html").write_text(html, encoding="utf-8")

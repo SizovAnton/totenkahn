@@ -22,6 +22,7 @@ from handlers.dump_cli import dispatch as dump_dispatch
 from handlers.evidence_recovery import recover_dump
 from handlers.offline_acceptance import fixture_files, OfflineAcceptance
 from handlers.operations_acceptance import run_operations
+from reporting import atomic_write
 
 
 class OperationsTests(unittest.TestCase):
@@ -44,6 +45,81 @@ class OperationsTests(unittest.TestCase):
         setattr(error, "winerror", 5)
         return error
 
+    def test_report_retries_windows_denials_only_at_replace(self):
+        target = self.root / "report.json"
+        replace = os.replace
+        for code in (5, 32, 33):
+            target.write_bytes(b"old")
+            failure = self.windows_denied()
+            setattr(failure, "winerror", code)
+            sources = []
+
+            def transient(source, destination):
+                sources.append(source)
+                self.assertEqual(target.read_bytes(), b"old")
+                if len(sources) < 3:
+                    raise failure
+                replace(source, destination)
+
+            with patch("os.replace", side_effect=transient), patch("time.sleep") as wait:
+                atomic_write.write_json(target, {"status": "passed"})
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual(len(set(sources)), 1)
+            self.assertEqual(json.loads(target.read_bytes()), {"status": "passed"})
+            self.assertFalse(sources[0].exists())
+
+    def test_operations_denied_checkpoint_preserves_last_report(self):
+        folder = self.root / "ops"
+        target = folder / "report.json"
+        replace = os.replace
+        attempts = []
+
+        def locked(source, destination):
+            if destination == target and target.exists():
+                attempts.append(source)
+                raise self.windows_denied()
+            return replace(source, destination)
+
+        with patch("os.replace", side_effect=locked), patch("time.sleep"):
+            with self.assertRaisesRegex(PermissionError, "report.json.*7 attempt") as error:
+                run_operations(ROOT, folder, events=1000)
+        self.assertEqual(getattr(error.exception, "winerror"), 5)
+        self.assertEqual(len(attempts), 7)
+        self.assertEqual(json.loads(target.read_bytes())["checks"], [])
+        self.assertFalse(list(folder.glob("*.tmp")))
+
+    def test_offline_report_preserves_foreign_temporary(self):
+        runner = OfflineAcceptance(ROOT, self.root)
+        foreign = self.root / "report.json.tmp"
+        foreign.write_bytes(b"untouched")
+        with patch("handlers.offline_acceptance.save_html"):
+            runner.save()
+        self.assertEqual(foreign.read_bytes(), b"untouched")
+        self.assertEqual(json.loads((self.root / "report.json").read_bytes()), runner.report)
+
+    def test_html_report_nonretryable_error(self):
+        target = self.root / "report.html"
+        target.write_bytes(b"original")
+        failure = OSError(28, "Disk full")
+        setattr(failure, "winerror", 112)
+        with patch("os.replace", side_effect=failure) as replace, patch("time.sleep") as wait:
+            with self.assertRaisesRegex(OSError, "report.html.*1 attempt"):
+                atomic_write.write_text(target, "new")
+        replace.assert_called_once()
+        wait.assert_not_called()
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertFalse(list(self.root.glob("*.tmp")))
+
+    def test_report_flush_failure_does_not_replace(self):
+        target = self.root / "report.json"
+        target.write_bytes(b"old")
+        with patch("os.fsync", side_effect=self.windows_denied()), patch("os.replace") as publish:
+            with self.assertRaises(PermissionError):
+                atomic_write.write_json(target, {})
+        publish.assert_not_called()
+        self.assertEqual(target.read_bytes(), b"old")
+        self.assertFalse(list(self.root.glob("*.tmp")))
+
     def test_manifest_transient_denial_preserves_atomic_replace(self):
         folder = self.root / "manifest-check"
         folder.mkdir()
@@ -60,8 +136,8 @@ class OperationsTests(unittest.TestCase):
             return replace(source, destination)
 
         with (
-            patch("handlers.evidence.os.replace", side_effect=transient),
-            patch("handlers.evidence.time.sleep") as sleep,
+            patch("reporting.atomic_write.os.replace", side_effect=transient),
+            patch("handlers.file_operations.time.sleep") as sleep,
         ):
             save_import_manifest(folder, {"new": True})
         self.assertEqual(json.loads(target.read_text()), {"new": True})
@@ -75,8 +151,8 @@ class OperationsTests(unittest.TestCase):
         target = folder / "manifest.json"
         target.write_bytes(b'{"old":true}')
         with (
-            patch("handlers.evidence.os.replace", side_effect=self.windows_denied()) as replace,
-            patch("handlers.evidence.time.sleep") as sleep,
+            patch("reporting.atomic_write.os.replace", side_effect=self.windows_denied()) as replace,
+            patch("handlers.file_operations.time.sleep") as sleep,
         ):
             with self.assertRaises(PermissionError):
                 save_import_manifest(folder, {"new": True})
@@ -86,8 +162,8 @@ class OperationsTests(unittest.TestCase):
 
     def test_non_windows_permission_error_is_not_retried(self):
         with (
-            patch("handlers.evidence.os.replace", side_effect=PermissionError("Denied")) as replace,
-            patch("handlers.evidence.time.sleep") as sleep,
+            patch("reporting.atomic_write.os.replace", side_effect=PermissionError("Denied")) as replace,
+            patch("handlers.file_operations.time.sleep") as sleep,
         ):
             with self.assertRaises(PermissionError):
                 save_import_manifest(self.root, {})
@@ -106,8 +182,8 @@ class OperationsTests(unittest.TestCase):
             return replace(source, destination)
 
         with (
-            patch("handlers.evidence.os.replace", side_effect=transient),
-            patch("handlers.evidence.time.sleep"),
+            patch("reporting.atomic_write.os.replace", side_effect=transient),
+            patch("handlers.file_operations.time.sleep"),
         ):
             report = import_dump(
                 ROOT, self.fixtures / "events.jsonl", self.root / "checkpoint", profile="generic-v1"
@@ -118,8 +194,8 @@ class OperationsTests(unittest.TestCase):
 
     def test_persistent_manifest_denial_never_reports_success(self):
         with (
-            patch("handlers.evidence.os.replace", side_effect=self.windows_denied()),
-            patch("handlers.evidence.time.sleep"),
+            patch("reporting.atomic_write.os.replace", side_effect=self.windows_denied()),
+            patch("handlers.file_operations.time.sleep"),
         ):
             report = import_dump(
                 ROOT, self.fixtures / "events.jsonl", self.root / "denied", profile="generic-v1"
@@ -204,7 +280,7 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(verify_dataset(self.dataset)["status"], "passed")
 
     def test_recovery_rejects_path_traversal(self):
-        for value in ("../escape.jsonl", "/escape.jsonl", "C:/escape.jsonl", "a\\escape.jsonl"):
+        for value in ("AUX.jsonl", "dir./events.jsonl", "a//b.jsonl", "../escape.jsonl", "/escape.jsonl", "C:/escape.jsonl", "a\\escape.jsonl"):
             self.manifest["files"][0]["name"] = value
             self.rewrite()
 

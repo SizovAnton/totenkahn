@@ -1,3 +1,5 @@
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -9,6 +11,7 @@ import time
 from uuid import uuid4
 import zipfile
 from urllib.request import Request, build_opener
+from handlers.host_guard import powershell
 from handlers.component_inventory import utc_now, reject_duplicate_keys
 from handlers.installation import plain_path, installation_lock
 from handlers.package_cache import HTTPSRedirectHandler
@@ -120,14 +123,9 @@ def read_ledger(root):
 
 def save_ledger(root, ledger):
     path = plain_path(root / "ledger.json")
-    temporary = plain_path(root / "ledger.tmp")
+    from reporting.atomic_write import write_json
 
-    with temporary.open("w", encoding="utf-8") as stream:
-        json.dump(ledger, stream, ensure_ascii=False, indent=2)
-        stream.flush()
-        os.fsync(stream.fileno())
-
-    os.replace(temporary, path)
+    write_json(path, ledger, newline=False)
 
 
 def save_ledger_after_error(root, ledger):
@@ -141,40 +139,75 @@ def save_ledger_after_error(root, ledger):
     return None
 
 
-def backend(project, request):
+@contextmanager
+def worker_timing(component, attempt=1):
+    started = time.monotonic()
+    record = {
+        "component": component,
+        "attempt": attempt,
+        "started_utc": datetime.now(timezone.utc).isoformat(),
+        "worker_pid": os.getpid(),
+    }
+    try:
+        yield
+    except BaseException as exc:
+        record["error_type"] = type(exc).__name__
+        raise
+    finally:
+        record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        print("TK_HELPER " + json.dumps(record), file=sys.stderr, flush=True)
+
+
+def backend(project, request, *, background=False):
     if sys.platform != "win32":
         raise ValueError("Host telemetry preparation requires Windows")
 
-    with tempfile.TemporaryDirectory(prefix="totenkahn-telemetry-probe-") as temporary:
-        path = Path(temporary) / "request.json"
-        path.write_text(json.dumps(request), encoding="utf-8")
-        result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(project / "scripts/host_telemetry.ps1"),
-                "-RequestPath",
-                str(path),
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=180 if request["action"] == "set" else 60,
-        )
-
-    try:
-        data = json.loads(result.stdout.decode("utf-8-sig"))
-    except (ValueError, UnicodeError) as exc:
-        raise ValueError(
-            "Invalid telemetry response: " + result.stderr.decode("utf-8", errors="replace"),
-        ) from exc
-
-    if result.returncode or data.get("status") != "passed":
-        raise ValueError(data.get("reason", "Host operation failed"))
-
-    return data["result"]
+    worker_probe = background and request["action"] == "observe"
+    attempts = 2 if request["action"] == "observe" else 1
+    deadline = time.monotonic() + 45
+    attempt = 0
+    while True:
+        attempt += 1
+        with (
+            worker_timing("telemetry.observe", attempt) if worker_probe else nullcontext(),
+            tempfile.TemporaryDirectory(prefix="totenkahn-telemetry-probe-") as temporary,
+        ):
+            path = Path(temporary) / "request.json"
+            response = path.with_name("response.json")
+            path.write_text(json.dumps(request), encoding="utf-8")
+            timeout = 180 if request["action"] == "set" else deadline - time.monotonic()
+            if timeout <= 0:
+                raise TimeoutError("Telemetry observation exceeded 45 seconds")
+            result = subprocess.run(
+                [powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                 str(project / "scripts/host_telemetry.ps1"), "-RequestPath", str(path),
+                 "-ResponsePath", str(response)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if worker_probe else 0,
+                timeout=timeout,
+            )
+            raw = response.read_bytes() if response.is_file() else b""
+        try:
+            data = json.loads(raw.decode("utf-8-sig"))
+            if not isinstance(data, dict) or data.get("status") not in ("passed", "error"):
+                raise ValueError("Invalid envelope")
+            if data["status"] == "passed" and not isinstance(data.get("result"), dict):
+                raise ValueError("Missing result")
+        except ValueError as exc:
+            detail = (
+                f"Invalid telemetry response: action={request['action']} attempt={attempt} "
+                f"exit={result.returncode} response_bytes={len(raw)} "
+                f"stdout_bytes={len(result.stdout)} stderr_bytes={len(result.stderr)} "
+                f"error={type(exc).__name__} offset={getattr(exc, 'pos', 'unknown')}"
+            )
+            if attempt < attempts:
+                print(detail + ". Retrying observation.", file=sys.stderr)
+                continue
+            raise ValueError(detail) from exc
+        if result.returncode or data["status"] != "passed":
+            raise ValueError(data.get("reason") or f"Host operation failed (exit {result.returncode})")
+        return data["result"]
 
 
 def resource(observed, key):
@@ -278,6 +311,12 @@ def make_plan(req, observed, ledger):
         elif item.get("readable") is not True:
             blocked.append("Channel cannot be read: " + name)
 
+    warnings = []
+    for channel in req["channels"]:
+        sample = observed["channels"].get(channel, {}).get("command_line_sample")
+        if sample and sample != "present":
+            warnings.append(f"{channel}: CommandLine sample {sample}. Verify a fresh marker before live acceptance.")
+
     if actions and observed.get("elevated") is not True:
         blocked.append("Preparation requires an elevated console")
 
@@ -286,15 +325,20 @@ def make_plan(req, observed, ledger):
         "requirements": req,
         "actions": actions,
         "blockers": blocked,
+        "warnings": warnings,
         "observation": observed,
         "scope": "configuration_only_not_event_delivery",
         "impact": "May install a system service/driver and enable host-wide auditing. Command lines may contain sensitive data. No existing Sysmon configuration, Defender or Execution Policy is overwritten.",
     }
 
 
-def inspect(project, req, *, probe=None, root=None):
+def inspect(project, req, *, probe=None, root=None, background=False, full=False):
     root = root_path() if root is None else plain_path(root)
-    observed = (probe or backend)(project, {"action": "observe", "channels": req["channels"]})
+    request = {"action": "observe", "channels": req["channels"]}
+    # Only rule-scoped reads may skip inventory. Changes and restore use full probes.
+    if not full and req["channels"] == ["Security"] and req.get("sysmon") is False:
+        request["scope"] = "security_only"
+    observed = probe(project, request) if probe else backend(project, request, background=background)
 
     return make_plan(req, observed, read_ledger(root))
 
@@ -372,6 +416,11 @@ def prepare(
             "status": "blocked",
             "reason": "Sysmon installation requires explicit --accept-sysmon-eula",
         }
+
+    if probe is None and proposal["actions"]:
+        from handlers.host_guard import require_member_or_standalone
+
+        require_member_or_standalone("Telemetry preparation")
 
     root.mkdir(parents=True, exist_ok=True)
 
@@ -454,7 +503,7 @@ def prepare(
                     "recovery": "Partial or unconfirmed changes are retained for review; no ownership is inferred",
                 }
 
-        result = inspect(project, proposal["requirements"], probe=run, root=root)
+        result = inspect(project, proposal["requirements"], probe=run, root=root, full=True)
         result["ledger"] = str(root / "ledger.json")
 
         return result
@@ -469,6 +518,11 @@ def restore(project, *, approved=False, dry_run=False, probe=None, root=None):
 
     if not approved and (not dry_run):
         return {"status": "blocked", "reason": "Restore requires explicit consent"}
+
+    if probe is None and not dry_run:
+        from handlers.host_guard import require_member_or_standalone
+
+        require_member_or_standalone("Telemetry restoration")
 
     with installation_lock(root / "operation"):
         ledger = read_ledger(root)

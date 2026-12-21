@@ -1,7 +1,11 @@
 import hashlib
+import socket
+import ssl
+from urllib.error import HTTPError, URLError
 from http.client import HTTPException
 import json
 import os
+from handlers.file_operations import replace_file
 import stat
 import tempfile
 import sys
@@ -226,7 +230,7 @@ def obtain_package(
                 os.fsync(file.fileno())
 
         verify_package_file(temporary_path, package)
-        os.replace(temporary_path, target)
+        replace_file(temporary_path, target)
         temporary_path = None
 
         return {
@@ -236,6 +240,19 @@ def obtain_package(
             "sha256": package["sha256"],
             "source": "download",
         }
+    except HTTPError as exc:
+        exc.close()
+        raise OSError(f"Package download HTTP {exc.code} from {urlsplit(request.full_url).hostname}") from exc
+    except (URLError, socket.gaierror, ssl.SSLError, TimeoutError) as exc:
+        cause = getattr(exc, "reason", exc)
+        category = "connection"
+        if isinstance(cause, socket.gaierror):
+            category = "DNS resolution"
+        elif isinstance(cause, ssl.SSLError):
+            category = "TLS verification or negotiation"
+        elif isinstance(cause, TimeoutError):
+            category = "timeout"
+        raise OSError(f"Package download {category} failed for {urlsplit(request.full_url).hostname} ({type(cause).__name__})") from exc
     except HTTPException as exc:
         raise OSError(f"Package transfer failed: {type(exc).__name__}: {exc}") from exc
     finally:

@@ -140,12 +140,14 @@ class DeliveryTests(unittest.TestCase):
             path.write_text(json.dumps(value), encoding="utf-8")
 
         output = self.home / "export"
+        from scripts.check_ci import candidate_evidence
+        expected_id = candidate_evidence(build, "a"*40)
         package(build, output)
         review = delivery.read_json(output / "delivery-review.json")
-        self.assertEqual(review["release_id"], self.first)
+        self.assertEqual(review["release_id"], expected_id)
         self.assertEqual(review["acceptance_status"], "passed_with_warnings")
         self.assertEqual(review["limitations"], ["Live test pending"])
-        self.assertEqual((output / "RELEASE_SHA256SUMS").read_text().split()[0], self.first)
+        self.assertEqual((output / "RELEASE_SHA256SUMS").read_text().split()[0], expected_id)
 
     def test_delivery_workflow_is_manual_and_has_no_secret_access(self):
         import yaml
