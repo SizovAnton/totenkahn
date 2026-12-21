@@ -44,6 +44,86 @@ Totenkahn supports both standalone local workflows and coordinated evidence vali
 - **Performance Management** — Use native processing, configurable resource budgets and checkpoint recovery for large datasets.
 - **Reporting** — Generate structured JSON, HTML and supported JUnit reports for investigation and automated validation.
 
+## Quick Start
+
+Explore Totenkahn using the built-in offline validation suite with synthetic security events.
+
+No Python installation, Atomic Red Team installation, SIEM connection or external test environment is required for this example.
+
+### 1. Download
+
+Download the Windows x64 ZIP archive and `SHA256SUMS` from the [latest release](https://github.com/SizovAnton/totenkahn/releases/latest).
+
+Verify the archive checksum before running the application.
+
+```powershell
+Get-FileHash .\Totenkahn-1.0.0-Windows-x64.zip -Algorithm SHA256
+```
+
+Compare the result with the checksum published in the release notes.
+
+### 2. Extract
+
+Extract the complete archive into a new directory.
+
+```powershell
+Expand-Archive -LiteralPath .\Totenkahn-1.0.0-Windows-x64.zip -DestinationPath .\Totenkahn
+Set-Location .\Totenkahn
+```
+
+Keep all bundled files and directories together.
+
+### 3. Explore the CLI
+
+```powershell
+.\totenkahn.exe --help
+```
+
+List available data import profiles.
+
+```powershell
+.\totenkahn.exe dump profiles
+```
+
+### 4. Run your first validation
+
+```powershell
+.\totenkahn.exe self-test offline --output-dir .\first-check
+```
+
+The offline validation suite runs five stages of synthetic checks without executing Atomic tests or collecting live endpoint telemetry.
+
+Use a new output directory for each run.
+
+### 5. View the results
+
+Open the generated HTML report.
+
+```powershell
+Invoke-Item .\first-check\index.html
+```
+
+Or inspect the structured JSON report.
+
+```powershell
+Get-Content .\first-check\report.json -Raw | ConvertFrom-Json
+```
+
+A successful run confirms that the tested offline workflows are functioning correctly.
+
+Live telemetry collection, automated security testing and external SIEM validation require separate preparation and acceptance.
+
+### Next Steps
+
+- [Installation and dependency preparation](docs/INSTALLATION.md)
+- [Profiles, configuration and access policies](docs/CONFIGURATION.md)
+- [Complete command reference](docs/GUIDE.md)
+- [Sigma rule validation](docs/RULE_VALIDATION_CONTRACT.md)
+- [Multi-host evidence analysis](docs/MULTIHOST_EVIDENCE.md)
+- [Event scenarios and correlation](docs/SCENARIO_CORRELATION.md)
+- [Elastic Security alert validation](docs/ACTUAL_ALERT_VALIDATION.md)
+- [Troubleshooting and error reports](docs/GUIDE.md#error-reports-and-troubleshooting)
+
 ## Security, restrictions and risks
 
 Start with offline evidence. Use an isolated, authorized lab for live tests. Automated actions can change host state or interrupt services. Review the plan, prerequisites and recovery procedure before approving changes. Cleanup cannot guarantee rollback.
