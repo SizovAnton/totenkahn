@@ -29,6 +29,23 @@ RELEASE_DOCUMENTS = ("README.md", "LICENSE", "NOTICE", "CHANGELOG.md")
 RELEASE_NOTES = f"docs/RELEASE_NOTES_v{VERSION}.md"
 
 
+DEPENDENCY_LICENSES = {
+    "Atomic Red Team (MIT)": (
+        "scripts/fixtures/atomic-T1033.LICENSE.txt",
+        "Atomic-Red-Team.txt",
+    ),
+    "Invoke-AtomicRedTeam 2.3.0 (MIT)": (
+        "licenses/Invoke-AtomicRedTeam.txt",
+        "Invoke-AtomicRedTeam.txt",
+    ),
+    "powershell-yaml 0.4.12 (Apache-2.0)": (
+        "licenses/powershell-yaml.txt",
+        "powershell-yaml.txt",
+    ),
+    "YamlDotNet (MIT)": ("licenses/YamlDotNet.txt", "YamlDotNet.txt"),
+}
+
+
 def snapshot(root):
     paths = [
         root / name
@@ -40,7 +57,7 @@ def snapshot(root):
             "pyrightconfig.json",
             "requirements.txt",
             "requirements-quality.txt",
-            "scripts/fixtures/atomic-T1033.LICENSE.txt",
+            *(source for source, _ in DEPENDENCY_LICENSES.values()),
         )
     ]
 
@@ -227,6 +244,15 @@ def package_release(root, build, baseline):
         "Inventory includes build tools as well as runtime dependencies.",
         "",
     ]
+
+    notices.append("External integrations and their dependencies (obtained separately)")
+    for component, (source, filename) in DEPENDENCY_LICENSES.items():
+        target = licenses / filename
+        shutil.copy2(root / source, target)
+        if describe_file(target) != expected[source]:
+            raise ValueError(f"License changed during packaging: {source}")
+        notices.append(f"{component} — licenses/{filename}")
+    notices.append("")
 
     for dist in sorted(distributions(), key=lambda d: d.metadata["Name"].lower()):
         name = dist.metadata["Name"]

@@ -172,6 +172,9 @@ class AcceptanceTests(unittest.TestCase):
             "requirements.txt",
             "requirements-quality.txt",
             "scripts/fixtures/atomic-T1033.LICENSE.txt",
+            "licenses/Invoke-AtomicRedTeam.txt",
+            "licenses/powershell-yaml.txt",
+            "licenses/YamlDotNet.txt",
             "README.md",
             "LICENSE",
             "NOTICE",
@@ -222,6 +225,9 @@ class AcceptanceTests(unittest.TestCase):
         for name in (
             "requirements.txt",
             "scripts/fixtures/atomic-T1033.LICENSE.txt",
+            "licenses/Invoke-AtomicRedTeam.txt",
+            "licenses/powershell-yaml.txt",
+            "licenses/YamlDotNet.txt",
             "LICENSE",
             "NOTICE",
             "CHANGELOG.md",
@@ -257,6 +263,18 @@ class AcceptanceTests(unittest.TestCase):
         verified = verify_release(release)
         self.assertEqual(verified["status"], "passed")
         self.assertEqual(verified["version"], VERSION)
+        notices = (release / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
+        for filename in (
+            "Atomic-Red-Team.txt",
+            "Invoke-AtomicRedTeam.txt",
+            "powershell-yaml.txt",
+            "YamlDotNet.txt",
+        ):
+            source = self.root / "licenses" / filename
+            if filename == "Atomic-Red-Team.txt":
+                source = self.root / "scripts/fixtures/atomic-T1033.LICENSE.txt"
+            self.assertIn(f"licenses/{filename}", notices)
+            self.assertEqual((release / "licenses" / filename).read_bytes(), source.read_bytes())
         for name in ("LICENSE", "NOTICE", "CHANGELOG.md", f"docs/RELEASE_NOTES_v{VERSION}.md"):
             self.assertEqual((release / name).read_bytes(), (self.root / name).read_bytes())
         self.assertEqual(json.loads((release / "config/config.json").read_text()), {})

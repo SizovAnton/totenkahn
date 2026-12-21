@@ -29,6 +29,7 @@
 - [23. Telemetry readiness](#23-telemetry-readiness)
 - [24. Controlled removal](#24-controlled-removal)
 - [25. Diagnostics and self-tests](#25-diagnostics-and-self-tests)
+  - [Error reports and troubleshooting](#error-reports-and-troubleshooting)
 - [26. Saved report locations](#26-saved-report-locations)
 - [27. CI/CD: versioned rule gates](#27-cicd-versioned-rule-gates)
 - [28. Controlled delivery, activation and rollback](#28-controlled-delivery-activation-and-rollback)
@@ -495,6 +496,62 @@ Doctor modes are `auto`, `manual`, `replay` and `regression`. Offline stages cov
 The operational self-test accepts 1,000–1,000,000 events and measures traced Python allocations. The capacity self-test additionally supervises worker RSS, elapsed time, cumulative output bytes and free disk reserve. Budget exhaustion retains incomplete artifacts and never produces capacity PASS. Ordinary imports can use `--max-records` and `--max-source-mib`; recovery writes a new dataset from verified retained originals. See [operational capacity and recovery](OPERATIONAL_CAPACITY.md) for precise limits, measured results and Windows acceptance commands. Start with 1,000 events; detailed reports can occupy substantial disk space.
 
 **Check:** each test's explicit scope and expected negative controls. A `needs_verification` assessment can be the correct result of a synthetic negative control. None of these synthetic self-tests certifies a real EDR alert or all Windows environments.
+
+### Error reports and troubleshooting
+
+Totenkahn writes diagnostics for each operation. Start with the failed command and its output path. An argument error or a failure to create the output directory can leave only a terminal message. Record the command with secrets removed, the UTC time, version, release ID if available, and the exit code before running another command.
+
+**Locate saved reports.** Run `reports --json` under the account that ran the operation. The command returns `reports_directory` and `exists`. On Windows, `reports --open` opens an existing folder in Explorer. Dump analysis, case and hunt commands can use subfolders of this directory. An explicit `--output-dir` takes precedence. Manual workers and delivery tests have separate locations.
+
+```powershell
+.\totenkahn.exe reports --json
+.\totenkahn.exe reports --open
+```
+
+| Operation | Where to look | What to check first |
+|---|---|---|
+| Background manual collection | Under the data directory, `observations/<session-id>/worker.log` captures the worker's output. Generate a separate summary with `session report`. | Compare the last worker message with `phase`, `coverage`, `gaps`, `issues` and confirmed intervals. Check `session status` before starting another collector. |
+| Dependency preparation | Save the command's `--json` output. Progress and retry messages go to stderr. | Inspect `verification.modules`, `failures` and `download_failures`. The latter retains failed attempts even when the last attempt succeeds. |
+| Offline, operations and capacity self-tests | Look for `report.json` in the selected `--output-dir`. Capacity workers also write `stdout.txt` and `stderr.txt` in their work directories. | Find the first incomplete check, its reason and the applicable budget. An interrupted write can leave an earlier report marked `running`. Preserve any temporary file separately. |
+| Delivery test | Open the printed report path under `<store>/tests/<run-id>/receipt.json`. | Read `reason`, then the corresponding step's output, such as `offline.stderr.txt`, `offline.stdout.txt` and `offline/report.json` when present. |
+| Windows source build | In the reported `build/windows-*` directory, start with `build-report.json`, then `source-checks/report.json`, `source-checks/regression.txt`, `quality/report.json` or `acceptance/report.json`. | Check the first failing stage. Review `limitations` in `delivery/delivery-review.json` if packaging completed. |
+
+**Capture a diagnostic without repeating a live test.** Run this from the application directory in PowerShell. It creates a unique local folder for a replay environment check. Keep stdout and stderr separate so progress messages stay outside the JSON document.
+
+```powershell
+$case = Join-Path $env:LOCALAPPDATA ("Totenkahn-review-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $case -ErrorAction Stop | Out-Null
+[DateTime]::UtcNow.ToString('o') | Set-Content "$case\utc.txt"
+.\totenkahn.exe doctor --mode replay --json 1> "$case\doctor.json" 2> "$case\doctor.stderr.txt"
+$code = $LASTEXITCODE
+$code | Set-Content "$case\exit.txt"
+Get-ChildItem -LiteralPath $case
+```
+
+If JSON is empty or incomplete, preserve both streams and inspect stderr first. This check describes the current environment. It cannot reconstruct an earlier failure.
+
+**Find a background session.** Use the same account and environment as the original command. The data directory is `TOTENKAHN_HOME` when set, otherwise `%LOCALAPPDATA%\totenkahn` on Windows or `~/.local/share/totenkahn` when LOCALAPPDATA is absent. A lab wrapper can override this location. Use the directory printed at startup if it differs.
+
+```powershell
+$data = if ($env:TOTENKAHN_HOME) { $env:TOTENKAHN_HOME } else { Join-Path $env:LOCALAPPDATA 'totenkahn' }
+.\totenkahn.exe session list
+$id = [guid](Read-Host 'Session UUID from the list')
+.\totenkahn.exe session status $id
+Get-Content -LiteralPath "$data\observations\$id\worker.log" -Tail 60 -Encoding UTF8
+.\totenkahn.exe session report $id --output "$case\manual.json"
+```
+
+Use the review folder created above. A worker that never started may have no log. If the session is still running, use the [session controls](#background-collection-and-terminal-controls) to reconnect or stop it deliberately.
+
+**Decide what to do next**
+
+- For standard result codes, 0 includes success with warnings, 1 indicates a blocked operation, 2 indicates a failure or error, 3 calls for verification or action, and 130 indicates interruption. Check the command's status and reason. A rule decision alone cannot establish successful execution.
+- A pause can produce expected coverage gaps. Compare their times with the planned pauses. Investigate unexpected gaps before accepting the result.
+- For a timeout, check the last attempt and overall module status before retrying. For missing offline packages, verify the approved cache. For a certificate or hash mismatch, stop and check the source, trust chain and pinned version. Keep verification enabled.
+- For Windows errors 5 or 32, check permissions, open file handles and other writers. Preserve the original output and retry a self-test in a fresh directory. An access error alone cannot identify the cause.
+- For a budget limit, retain the incomplete dataset and follow [recovery instructions](OPERATIONAL_CAPACITY.md). Verify the recovered dataset before using it.
+
+**Share a reviewed copy.** Keep original evidence and manifests unchanged. Send the smallest relevant excerpt, expected and actual behavior, UTC time, version, exit code and reproducibility steps. Remove tokens, passwords, private keys, sensitive command lines, account names and internal paths from the copy. Review nested JSON and logs as well. Avoid sending the entire data directory, raw event dumps or credentials. Lab review archives are created by separate test scripts and still require inspection.
 
 ## 26. Saved report locations
 

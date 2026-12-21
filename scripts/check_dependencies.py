@@ -7,16 +7,19 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
+from urllib.error import URLError
+from http.client import RemoteDisconnected
+import socket
+import ssl
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from handlers import dependencies as deps
+from handlers import dependencies as deps, package_cache
 from handlers.installation import load_state
 from handlers.release_manifest import describe_file
 from handlers.runtime_paths import read_settings, runtime_config
-from handlers.dependency_cli import ensure_ready, dispatch
 
 
 class DependencyTests(unittest.TestCase):
@@ -83,6 +86,89 @@ class DependencyTests(unittest.TestCase):
         env = patch.dict(os.environ, {"TOTENKAHN_HOME": str(self.home), "PSModulePath": ""})
         env.start()
         self.addCleanup(env.stop)
+
+    def test_base_retry_preserves_network_history(self):
+        package = self.lock[0]
+        target = self.cache / (package["sha256"] + ".package")
+        content = target.read_bytes()
+        target.unlink()
+        with (
+            patch.object(package_cache, "build_opener") as opener,
+            patch.object(package_cache.time, "sleep") as sleep,
+        ):
+            response = self.response(package, content)
+            opener.return_value.open.side_effect = [
+                RemoteDisconnected("closed"),
+                URLError(socket.gaierror(socket.EAI_AGAIN, "temporary")),
+                response,
+            ]
+            report = deps.prepare(
+                self.project,
+                approved=True,
+                offline=False,
+                root=self.home,
+                cache=self.cache,
+                _probe=lambda *args: {"status": "passed"},
+            )
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+        history = report["download_failures"]
+        self.assertEqual([x["attempt"] for x in history], [1, 2])
+        self.assertIn("disconnected", history[0]["reason"])
+        self.assertIn("DNS", history[1]["reason"])
+        self.assertEqual(target.read_bytes(), content)
+
+    @staticmethod
+    def response(package, content):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.getcode.return_value = 200
+        response.geturl.return_value = package["url"]
+        response.read1.side_effect = [content, b""]
+        return response
+
+    def test_transfer_timeout_exhaustion_removes_partials(self):
+        history = []
+        with (
+            patch.object(package_cache, "build_opener") as opener,
+            patch.object(package_cache.time, "sleep") as sleep,
+        ):
+            response = self.response(self.lock[0], b"")
+            response.read1.side_effect = [b"a", TimeoutError()] * 3
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(OSError, "timeout"):
+                package_cache.obtain_package(self.lock[0], self.home, attempts=history)
+        self.assertEqual(len(history), 3)
+        self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_tls_and_digest_errors_are_final(self):
+        package = self.lock[0]
+        for outcome, reason in (
+            (URLError(ssl.SSLCertVerificationError()), "TLS"),
+            (self.response(package, bytes(package["size"])), "SHA-256"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                patch.object(package_cache, "build_opener") as opener,
+                patch.object(package_cache.time, "sleep") as sleep,
+            ):
+                opener.return_value.open.side_effect = [outcome]
+                with self.assertRaisesRegex((OSError, ValueError), reason):
+                    package_cache.obtain_package(package, self.home)
+                sleep.assert_not_called()
+                self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_disk_timeout_is_not_a_network_retry(self):
+        with (
+            patch.object(package_cache, "build_opener") as opener,
+            patch.object(package_cache.time, "sleep") as sleep,
+            patch.object(package_cache.os, "fsync", side_effect=TimeoutError("disk")),
+        ):
+            opener.return_value.open.return_value = self.response(self.lock[0], b"a")
+            with self.assertRaisesRegex(TimeoutError, "disk"):
+                package_cache.obtain_package(self.lock[0], self.home)
+            sleep.assert_not_called()
 
     def prepare(self, **kwargs):
         return deps.prepare(
@@ -337,6 +423,8 @@ class DependencyTests(unittest.TestCase):
         )
 
     def test_first_launch_decline_does_not_write(self):
+        from handlers.dependency_cli import ensure_ready
+
         with patch("handlers.dependency_cli.confirm", return_value=False):
             result = ensure_ready(self.project, offline=True, cache=self.cache)
 
@@ -344,6 +432,8 @@ class DependencyTests(unittest.TestCase):
         self.assertFalse(self.home.exists())
 
     def test_json_management_has_single_stdout_document(self):
+        from handlers.dependency_cli import dispatch
+
         out = io.StringIO()
         err = io.StringIO()
 
@@ -416,6 +506,8 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(outside.read_text(), "keep")
 
     def test_management_dispatch_and_help_do_not_install(self):
+        from handlers.dependency_cli import dispatch
+
         with patch.object(deps, "prepare") as preparation:
             self.assertEqual(dispatch(self.project, ["dependencies", "status"]), 3)
 

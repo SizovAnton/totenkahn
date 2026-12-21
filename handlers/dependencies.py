@@ -27,6 +27,7 @@ from handlers.installation import (
     uninstall_release,
 )
 from handlers.package_cache import (
+    PackageTransferError,
     load_dependency_lock,
     obtain_package,
     verify_package_file,
@@ -70,7 +71,7 @@ def failure_details(exc, *, component_id, operation, path=None):
             if winerror in (225, 226)
             else (
                 "network_error"
-                if isinstance(exc, (URLError, TimeoutError))
+                if isinstance(exc, (URLError, TimeoutError, PackageTransferError))
                 else "operation_failed_cause_not_confirmed"
             )
         ),
@@ -468,11 +469,14 @@ def prepare(
             with tempfile.TemporaryDirectory(prefix="totenkahn-dependencies-") as temporary:
                 work = Path(temporary)
                 failures = []
+                download_failures = []
 
                 for key, (folder, filename) in BASE_COMPONENTS.items():
                     try:
                         print(f"Preparing base dependency: {key}", flush=True)
-                        obtained = obtain_package(packages[key], cache, offline=offline)
+                        obtained = obtain_package(
+                            packages[key], cache, offline=offline, attempts=download_failures
+                        )
                         staged = stage_package(Path(obtained["path"]), packages[key], work)
                         expected = component_files(staged, key)
 
@@ -616,6 +620,7 @@ def prepare(
                 return {
                     "status": probe["status"],
                     "generation": str(target),
+                    "download_failures": download_failures,
                     "verification": state["verification"],
                     "failures": failures,
                     "capabilities": {
