@@ -187,10 +187,11 @@ class CaseTests(unittest.TestCase):
 
     def test_publication_manifest_denied_rollback(self):
         replace = files.os.replace
-        before = (self.case / "case.json").read_bytes()
+        manifest = self.case.resolve() / "case.json"
+        before = manifest.read_bytes()
 
         def locked(source, target):
-            if target == self.case / "case.json":
+            if target == manifest:
                 raise self.denied()
             replace(source, target)
 
@@ -423,6 +424,21 @@ invalid""")
 
         with self.assertRaises(ValueError):
             export_case(self.case, self.case / "export.zip")
+
+        # Simulate Windows expanding a short parent name even for a new file.
+        alias = self.root / "CASE~1"
+        export = alias / "new" / "export.zip"
+        resolve = Path.resolve
+
+        def expand(path, *args, **kwargs):
+            if path.is_relative_to(alias):
+                path = self.case / path.relative_to(alias)
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", expand):
+            with self.assertRaisesRegex(ValueError, "outside the case"):
+                export_case(self.case, export)
+        self.assertFalse(alias.exists())
 
     def test_close_reopen_and_readonly_timeline(self):
         self.attach()

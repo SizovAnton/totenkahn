@@ -437,7 +437,8 @@ def add_note(root, text, author, attachment=None, row=None, tags=None):
 def export_case(root, archive):
     root, archive = (Path(root).resolve(), plain_path(archive))
 
-    if archive.is_relative_to(root):
+    # Compare canonical paths even when TEMP uses a Windows short name.
+    if archive.resolve().is_relative_to(root):
         raise ValueError("Export must be outside the case")
 
     with case_lock(root):
