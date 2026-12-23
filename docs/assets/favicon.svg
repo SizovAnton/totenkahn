@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="512"
+     height="512"
+     viewBox="0 0 512 512">
+
+    <title>Totenkahn</title>
+
+    <!-- Background -->
+    <rect
+        width="512"
+        height="512"
+        rx="104"
+        fill="#0b1220"/>
+
+    <!-- Shield -->
+    <path
+        d="M256 52
+           L432 118
+           V245
+           C432 347 355 423 256 464
+           C157 423 80 347 80 245
+           V118 Z"
+        fill="#111c2e"
+        stroke="#38dec1"
+        stroke-width="24"
+        stroke-linejoin="round"/>
+
+    <!-- Totenkahn T -->
+    <path
+        d="M148 152
+           H364
+           V209
+           H286
+           V351
+           L256 377
+           L226 351
+           V209
+           H148 Z"
+        fill="#38dec1"/>
+
+</svg>

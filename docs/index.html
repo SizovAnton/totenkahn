@@ -20,6 +20,30 @@
     <meta name="robots" content="index, follow">
     <meta name="theme-color" content="#0b1220">
 
+    <!-- Totenkahn favicon -->
+
+    <link rel="icon"
+      href="./assets/favicon.ico">
+
+    <link rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="./assets/favicon-32x32.png">
+
+    <link rel="icon"
+      type="image/png"
+      sizes="96x96"
+      href="./assets/favicon-96x96.png">
+
+    <link rel="icon"
+      type="image/svg+xml"
+      sizes="any"
+      href="./assets/favicon.svg">
+
+    <link rel="apple-touch-icon"
+      sizes="180x180"
+      href="./assets/apple-touch-icon.png">
+
     <link rel="canonical"
           href="https://sizovanton.github.io/totenkahn/">
 
@@ -91,10 +115,23 @@
         }
 
         .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
             color: var(--accent);
             font-size: 20px;
             font-weight: 800;
             letter-spacing: 5px;
+        }
+
+        .brand img {
+            display: block;
+            flex-shrink: 0;
+        }
+
+        .brand:hover {
+            text-decoration: none;
+            color: #72efda;
         }
 
         .navigation {
@@ -317,7 +354,14 @@
 
 <header>
     <nav class="container">
-        <a class="brand" href="#">TOTENKAHN</a>
+        <a class="brand" href="#">
+            <img src="./assets/favicon.svg"
+                alt=""
+                width="38"
+                height="38">
+
+            <span>TOTENKAHN</span>
+        </a>
 
         <div class="navigation">
             <a href="#features">Features</a>

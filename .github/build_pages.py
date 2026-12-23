@@ -55,10 +55,39 @@ def write(filename, title, body):
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title)} | Totenkahn</title><link rel="canonical" href="{url}">
+<title>{escape(title)} | Totenkahn</title>
+<link rel="canonical" href="{url}">
+
+<link rel="icon"
+      href="../assets/favicon.ico">
+
+<link rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="../assets/favicon-32x32.png">
+
+<link rel="icon"
+      type="image/png"
+      sizes="96x96"
+      href="../assets/favicon-96x96.png">
+
+<link rel="icon"
+      type="image/svg+xml"
+      sizes="any"
+      href="../assets/favicon.svg">
+
+<link rel="apple-touch-icon"
+      sizes="180x180"
+      href="../assets/apple-touch-icon.png">
 <style>{styles}</style></head>
 <body id="top"><header><nav class="container">
-<a class="brand" href="../index.html">TOTENKAHN</a>
+<a class="brand" href="../index.html">
+    <img src="../assets/favicon.svg"
+         alt=""
+         width="38"
+         height="38">
+    <span>TOTENKAHN</span>
+</a>
 <div class="navigation">
 <a href="library.html">Documentation</a><a href="download.html">Download</a>
 <a href="support.html">Support</a>
