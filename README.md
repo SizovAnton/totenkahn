@@ -6,6 +6,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6)](docs/INSTALLATION.md)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Downloads](https://img.shields.io/github/downloads/SizovAnton/totenkahn/total?label=Downloads)](https://github.com/SizovAnton/totenkahn/releases)
+[![Website](https://img.shields.io/badge/Website-Totenkahn-00bfa5?logo=githubpages&logoColor=white)](https://sizovanton.github.io/totenkahn/)
 
 **Test detection rules. Validate telemetry. Investigate evidence. Prevent detection regressions.**
 
@@ -21,7 +22,8 @@ Totenkahn supports both standalone local workflows and coordinated evidence vali
 **[Configuration](docs/CONFIGURATION.md)** ·
 **[Documentation](docs/GUIDE.md)** ·
 **[Troubleshooting](docs/GUIDE.md#error-reports-and-troubleshooting)** ·
-**[Changelog](CHANGELOG.md)**
+**[Changelog](CHANGELOG.md)** ·
+**[Official Website](https://sizovanton.github.io/totenkahn/)** ·
 
 ---
 
