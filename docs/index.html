@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Totenkahn | Open-Source Detection Validation Platform</title>
+
+    <meta name="description"
+          content="Validate Sigma rules, analyze Windows security telemetry,
+          investigate Elastic and Splunk evidence, and automate detection
+          regression testing with Totenkahn.">
+
+    <meta name="author" content="SizovAnton">
+    <meta name="robots" content="index, follow">
+    <meta name="theme-color" content="#0b1220">
+
+    <link rel="canonical"
+          href="https://sizovanton.github.io/totenkahn/">
+
+    <meta property="og:title"
+          content="Totenkahn — Detection Validation Platform">
+
+    <meta property="og:description"
+          content="Open-source tools for detection engineering,
+          Sigma rule testing and security telemetry validation.">
+
+    <meta property="og:type" content="website">
+
+    <meta property="og:url"
+          content="https://sizovanton.github.io/totenkahn/">
+
+    <meta property="og:site_name" content="Totenkahn">
+
+    <style>
+        :root {
+            --background: #0b1220;
+            --surface: #111c2e;
+            --border: #24344b;
+            --text: #e6edf5;
+            --muted: #a4b4c8;
+            --accent: #38dec1;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html {
+            scroll-behavior: smooth;
+        }
+
+        body {
+            margin: 0;
+            background: var(--background);
+            color: var(--text);
+            font-family: system-ui, sans-serif;
+            line-height: 1.7;
+        }
+
+        .container {
+            width: min(1120px, 90%);
+            margin: auto;
+        }
+
+        a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+
+        a:hover {
+            text-decoration: underline;
+        }
+
+        header {
+            border-bottom: 1px solid var(--border);
+        }
+
+        nav {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 20px;
+            padding: 22px 0;
+        }
+
+        .brand {
+            color: var(--accent);
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: 5px;
+        }
+
+        .navigation {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 24px;
+        }
+
+        .navigation a {
+            color: var(--text);
+            font-size: 15px;
+        }
+
+        .hero {
+            padding: 100px 0 80px;
+            background: radial-gradient(
+                ellipse at top right,
+                #123b44,
+                transparent 65%
+            );
+        }
+
+        .badge {
+            display: inline-block;
+            border: 1px solid #28665f;
+            background: #102d30;
+            color: var(--accent);
+            border-radius: 30px;
+            padding: 6px 16px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        h1 {
+            font-size: clamp(44px, 8vw, 88px);
+            line-height: 1.1;
+            margin: 24px 0;
+            letter-spacing: -2px;
+        }
+
+        h2 {
+            font-size: clamp(26px, 4vw, 38px);
+            line-height: 1.3;
+        }
+
+        h3 {
+            margin-top: 0;
+            color: var(--text);
+        }
+
+        .subtitle {
+            color: var(--accent);
+            font-size: clamp(20px, 3vw, 30px);
+            font-weight: 600;
+        }
+
+        p {
+            color: var(--muted);
+        }
+
+        .intro {
+            max-width: 760px;
+            font-size: 19px;
+        }
+
+        .buttons {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-top: 35px;
+        }
+
+        .button {
+            padding: 13px 24px;
+            border-radius: 7px;
+            font-weight: 600;
+            display: inline-block;
+            transition: background 0.2s;
+        }
+
+        .primary {
+            background: var(--accent);
+            color: #071b1c;
+        }
+
+        .primary:hover {
+            background: #72efda;
+            text-decoration: none;
+        }
+
+        .secondary {
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+        }
+
+        .secondary:hover {
+            border-color: var(--accent);
+            text-decoration: none;
+        }
+
+        section {
+            padding: 55px 0;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns:
+                repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+            gap: 20px;
+        }
+
+        #use-cases .grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+
+        @media (max-width: 1080px) {
+            #use-cases .grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 580px) {
+            #use-cases .grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 26px;
+        }
+
+        .card:hover {
+            border-color: var(--accent);
+        }
+
+        .card p {
+            margin-bottom: 0;
+        }
+
+        .number {
+            font-family: monospace;
+            color: var(--accent);
+            font-size: 15px;
+            margin-bottom: 14px;
+        }
+
+        .terminal {
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: #060c16;
+            overflow: hidden;
+        }
+
+        .terminal-title {
+            background: var(--surface);
+            padding: 12px 20px;
+            color: var(--muted);
+            font-size: 14px;
+        }
+
+        pre {
+            overflow-x: auto;
+            padding: 24px;
+            margin: 0;
+            color: var(--accent);
+            font-size: 15px;
+            line-height: 1.8;
+        }
+
+        .notice {
+            border-left: 3px solid var(--accent);
+            padding: 18px 24px;
+            background: var(--surface);
+            border-radius: 4px;
+        }
+
+        footer {
+            border-top: 1px solid var(--border);
+            margin-top: 50px;
+            padding: 35px 0;
+            font-size: 14px;
+        }
+
+        @media (max-width: 650px) {
+            .hero {
+                padding: 60px 0 45px;
+            }
+
+            .navigation {
+                gap: 14px;
+            }
+
+            section {
+                padding: 32px 0;
+            }
+
+            .button {
+                width: 100%;
+                text-align: center;
+            }
+
+            .intro {
+                font-size: 17px;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            html {
+                scroll-behavior: auto;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <nav class="container">
+        <a class="brand" href="#">TOTENKAHN</a>
+
+        <div class="navigation">
+            <a href="#features">Features</a>
+            <a href="#use-cases">Use cases</a>
+            <a href="#quick-start">Quick start</a>
+            <a href="#documentation">Documentation</a>
+            <a href="https://github.com/SizovAnton/totenkahn" target="_blank" rel="noopener noreferrer">
+                GitHub ↗
+            </a>
+        </div>
+    </nav>
+</header>
+
+<main>
+
+    <div class="hero">
+        <div class="container">
+
+            <span class="badge">
+                OPEN SOURCE · v1.0.0 · APACHE 2.0
+            </span>
+
+            <h1>Totenkahn</h1>
+
+            <div class="subtitle">
+                Detection Validation Platform
+            </div>
+
+            <p class="intro">
+                Test Sigma rules, validate Windows security telemetry,
+                investigate evidence and identify detection regressions
+                through reproducible security validation workflows.
+            </p>
+
+            <p class="intro">
+                Built for detection engineers, SOC analysts, purple teams,
+                threat hunters and security researchers.
+            </p>
+
+            <div class="buttons">
+
+                <a class="button primary"
+                   href="pages/download.html">
+                    Download for Windows
+                </a>
+
+                <a class="button secondary"
+                   href="#quick-start">
+                    Get Started
+                </a>
+
+                <a class="button secondary"
+                   href="https://github.com/SizovAnton/totenkahn" target="_blank" rel="noopener noreferrer">
+                    View on GitHub ↗
+                </a>
+
+            </div>
+        </div>
+    </div>
+
+    <section id="features" class="container">
+
+        <h2>Platform capabilities</h2>
+
+        <div class="grid">
+
+            <article class="card">
+                <div class="number">01</div>
+                <h3>Sigma Rule Validation</h3>
+                <p>
+                    Evaluate supported Sigma rules against saved
+                    security events and inspect individual detection
+                    decisions.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">02</div>
+                <h3>Windows Telemetry</h3>
+                <p>
+                    Collect and analyze Windows Security and Sysmon
+                    events during authorized validation exercises.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">03</div>
+                <h3>Evidence Analysis</h3>
+                <p>
+                    Import, normalize, search and investigate datasets
+                    exported from Windows, Elastic and Splunk.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">04</div>
+                <h3>Threat Hunting</h3>
+                <p>
+                    Investigate security hypotheses and preserve
+                    reviewed findings with supporting evidence.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">05</div>
+                <h3>Detection Regression</h3>
+                <p>
+                    Compare rule revisions and identify unexpected
+                    changes in detection behavior.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">06</div>
+                <h3>Multi-Host Analysis</h3>
+                <p>
+                    Correlate saved evidence across hosts and assess
+                    event ordering, identity and coverage limitations.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">07</div>
+                <h3>SIEM Alert Verification</h3>
+                <p>
+                    Verify supported Elastic Security alerts against
+                    their original process events and rule identities.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">08</div>
+                <h3>Detection-as-Code</h3>
+                <p>
+                    Integrate reproducible detection checks into
+                    CI/CD pipelines and automated quality gates.
+                </p>
+            </article>
+
+            <article class="card">
+                <div class="number">09</div>
+                <h3>Distributed Validation</h3>
+                <p>
+                    Coordinate approved evidence checks across
+                    executors using authenticated communication
+                    and explicit access policies.
+                </p>
+            </article>
+
+        </div>
+    </section>
+
+    <section id="use-cases" class="container">
+
+        <h2>Who is Totenkahn for?</h2>
+
+        <div class="grid">
+
+            <article class="card">
+                <h3>Detection Engineers</h3>
+                <p>
+                    Develop, validate and maintain detection rules
+                    using reproducible evidence-based tests.
+                </p>
+            </article>
+
+            <article class="card">
+                <h3>SOC Analysts</h3>
+                <p>
+                    Investigate events, review telemetry quality
+                    and explain unexpected detection results.
+                </p>
+            </article>
+
+            <article class="card">
+                <h3>Purple Teams</h3>
+                <p>
+                    Compare expected detections with observed events
+                    and alerts to pinpoint gaps during joint exercises.
+                </p>
+            </article>
+
+            <article class="card">
+                <h3>Security Researchers</h3>
+                <p>
+                    Explore detection logic and study security
+                    telemetry in controlled laboratory environments.
+                </p>
+            </article>
+
+        </div>
+    </section>
+
+    <section id="quick-start" class="container">
+
+        <h2>Quick start</h2>
+
+        <p>
+            Download the Windows x64 release, verify its published
+            SHA-256 checksum and extract the complete archive.
+            Open PowerShell in the extracted directory.
+        </p>
+
+        <div class="terminal">
+            <div class="terminal-title">
+                Windows PowerShell
+            </div>
+
+            <pre><code>.\totenkahn.exe --help
+
+.\totenkahn.exe dump profiles
+
+.\totenkahn.exe self-test offline --output-dir .\first-check
+
+Invoke-Item .\first-check\index.html</code></pre>
+        </div>
+
+        <p>
+            The offline validation suite uses synthetic data.
+            It does not execute Atomic tests or require a SIEM
+            connection. Use a new output directory for each run.
+        </p>
+
+        <a href="pages/installation.html">
+            Read the installation guide →
+        </a>
+
+    </section>
+
+    <section id="documentation" class="container">
+
+        <h2>Documentation</h2>
+        <p><a href="pages/library.html">Browse all guides and release notes →</a></p>
+
+        <div class="grid">
+
+            <article class="card">
+                <h3>Getting started</h3>
+
+                <p>
+                    <a href="pages/installation.html">
+                        Installation
+                    </a>
+                </p>
+
+                <p>
+                    <a href="pages/configuration.html">
+                        Configuration and access
+                    </a>
+                </p>
+
+                <p>
+                    <a href="pages/guide.html">
+                        Complete user guide
+                    </a>
+                </p>
+            </article>
+
+            <article class="card">
+                <h3>Detection validation</h3>
+
+                <p>
+                    <a href="pages/rule-validation-contract.html">
+                        Sigma rule validation
+                    </a>
+                </p>
+
+                <p>
+                    <a href="pages/scenario-correlation.html">
+                        Event correlation
+                    </a>
+                </p>
+
+                <p>
+                    <a href="pages/actual-alert-validation.html">
+                        Elastic alert verification
+                    </a>
+                </p>
+            </article>
+
+            <article class="card">
+                <h3>Operations</h3>
+
+                <p>
+                    <a href="pages/multihost-evidence.html">
+                        Multi-host evidence
+                    </a>
+                </p>
+
+                <p>
+                    <a href="pages/operational-capacity.html">
+                        Performance and recovery
+                    </a>
+                </p>
+
+                <p>
+                    <a href="pages/controlled-delivery.html">
+                        Controlled delivery
+                    </a>
+                </p>
+            </article>
+
+        </div>
+    </section>
+
+    <section class="container">
+
+        <h2>Responsible use</h2>
+
+        <div class="notice">
+            <p>
+                Use Totenkahn only in environments where you have
+                explicit authorization. Review test prerequisites,
+                protect collected evidence and validate live actions
+                in an isolated laboratory.
+            </p>
+
+            <p>
+                Detection decisions are limited by the available
+                telemetry, supported rule syntax and evidence quality.
+            </p>
+        </div>
+
+    </section>
+
+</main>
+
+<footer>
+    <div class="container">
+        <p>
+            © 2026 SizovAnton · Totenkahn ·
+            <a href="pages/license.html">
+                Apache License 2.0
+            </a>
+        </p>
+
+        <p>
+            <a href="https://github.com/SizovAnton/totenkahn" target="_blank" rel="noopener noreferrer">
+                GitHub ↗
+            </a>
+            ·
+            <a href="pages/changelog.html">
+                Releases
+            </a>
+            ·
+            <a href="pages/support.html">
+                Report an issue
+            </a>
+        </p>
+    </div>
+</footer>
+
+</body>
+</html>
