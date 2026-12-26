@@ -1,5 +1,7 @@
 # Totenkahn v1 contract and acceptance ledger
 
+For the 1.1.0 candidate, see the [current rule contract](RULE_VALIDATION_CONTRACT.md) and [upgrade notes](RELEASE_NOTES_v1.1.0.md). The following ledger records the earlier v1.0 development stages.
+
 This contract defines the seven-stage v1 scope. It distinguishes implemented behavior, local checks and target acceptance. Development takes place on `develop/v1.0`. The [1.0.0 candidate](RELEASE_NOTES_v1.0.0.md) awaits final Windows acceptance. Preserve the accepted v0.1.0 artifacts separately.
 
 ## Product boundary

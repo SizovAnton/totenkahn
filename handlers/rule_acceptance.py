@@ -9,6 +9,15 @@ from handlers.rule_contract import CONTRACT_ID, inspect_rule
 from reporting.explanation import render_explanation
 
 
+def synthetic_event(name, fields):
+    return {
+        "record_id": name, "event_id": "1", "computer": "synthetic-host",
+        "channel": "Synthetic", "provider": "Synthetic",
+        "system_time": "2026-12-07T10:00:00Z", "source": {"product": "windows"},
+        "data_fields": fields,
+    }
+
+
 def run_rule_acceptance(output):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -73,6 +82,9 @@ def run_rule_acceptance(output):
             "insufficient_data",
         ),
         ("cidr", "Value|cidr", "192.0.2.0/24", "192.0.2.8", True, "selection", "match"),
+        ("group", "Value", "alpha", "alpha", True, "all of sel*", "match"),
+        ("group-missing", "Value", "x", None, False, "not 1 of them", "insufficient_data"),
+        ("map-list", "Value", "alpha", "beta", True, ["selection"], "match"),
     ]
     checks = []
     pages = []
@@ -82,16 +94,9 @@ def run_rule_acceptance(output):
             "logsource": {"product": "windows"},
             "detection": {"selection": {key: expected}, "condition": condition},
         }
-        item = {
-            "record_id": name,
-            "event_id": "1",
-            "computer": "synthetic-host",
-            "channel": "Synthetic",
-            "provider": "Synthetic",
-            "system_time": "2026-12-07T10:00:00Z",
-            "source": {"product": "windows"},
-            "data_fields": {"Value": actual} if present else {},
-        }
+        if name == "map-list":
+            rule["detection"]["selection"] = [{"Value": "alpha"}, {"Value": "beta"}]
+        item = synthetic_event(name, {"Value": actual} if present else {})
         result = report_handler([item], rule)[0]
         passed = result["Decision"] == decision
         if result["Condition Explanation"] is not None:
@@ -118,6 +123,35 @@ def run_rule_acceptance(output):
             + render_explanation(result)
             + "</article>"
         )
+    # Reviewed outcomes, independent of the condition parser.
+    detection = {
+        "sel_image": [{"Image": "editor.exe", "Mode": "edit"}, {"Image": "viewer.exe"}],
+        "sel_type": {"Type": "document"},
+        "filter_service": {"Account": "service"},
+        "condition": "all of sel_* and not 1 of filter_*",
+    }
+    base = {"Image": "editor.exe", "Mode": "edit", "Type": "document", "Account": "user"}
+    for label, changes, decision in [
+        ("first-map", {}, "match"),
+        ("second-map", {"Image": "viewer.exe", "Mode": "read"}, "match"),
+        ("incomplete-map", {"Mode": "read"}, "no_match"),
+        ("wrong-type", {"Type": "other"}, "no_match"),
+        ("excluded", {"Account": "service"}, "no_match"),
+        ("unknown-filter", {"Account": None}, "insufficient_data"),
+        ("unknown-branch", {"Image": "viewer.exe", "Mode": None}, "insufficient_data"),
+    ]:
+        name = "alternatives-" + label
+        fields = {k: v for k, v in {**base, **changes}.items() if v is not None}
+        candidate = {"title": name, "logsource": {"product": "windows"}, "detection": detection}
+        sample = synthetic_event(name, fields)
+        result = report_handler([sample], candidate)[0]
+        passed = result["Decision"] == decision and result["Condition Explanation"]["Result"] is result["Selection"]
+        checks.append({"name": name, "status": "passed" if passed else "failed",
+                       "expected": decision, "actual": result["Decision"]})
+        atomic_write.write_json(output / (name + ".json"),
+                                {"rule": candidate, "event": sample, "evaluation": result},
+                                newline=False, ensure_ascii=True)
+        pages.append("<article><h2>" + escape(name) + "</h2>" + render_explanation(result) + "</article>")
     for name, text, category in [
         (
             "unsupported",

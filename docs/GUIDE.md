@@ -599,7 +599,7 @@ Use the manifest hash from the reviewed build, not a ZIP hash and not the litera
 
 ## 29. Release history and development checks
 
-See the [1.0.0 candidate notes](RELEASE_NOTES_v1.0.0.md) for upgrade checks and the [changelog](../CHANGELOG.md) for version history.
+See the [1.1.0 candidate notes](RELEASE_NOTES_v1.1.0.md) for upgrade checks and the [changelog](../CHANGELOG.md) for version history.
 
 The [v0.1.0 release notes](RELEASE_NOTES_v0.1.0.md) record the original MVP boundary. A release tag, published package and server activation are separate operations. Development on `develop/v1.0` must not silently replace accepted v0.1.0 artifacts.
 
@@ -712,7 +712,7 @@ Run these commands individually as needed. A timeout on `wait` ends the wait and
 
 **Purpose:** check the supported single-event Sigma contract before running a rule and distinguish a confirmed negative result from insufficient evidence.
 
-**Syntax:** `rule inspect RULE.yaml [--json]`, `rule support [--json]`, `self-test rules [--output-dir NEW_DIRECTORY]`
+**Syntax:** `rule audit --rules-dir DIR [--baseline PRIOR.json] [--strict] [--json]`, `rule inspect RULE.yaml [--strict] [--json]`, `rule support [--json]`, `self-test rules [--output-dir NEW_DIRECTORY]`
 
 ```powershell
 .\totenkahn.exe rule support
@@ -722,9 +722,11 @@ Run these commands individually as needed. A timeout on `wait` ends the wait and
 Invoke-Item 'C:\Reports\rule-contract-01\report.html'
 ```
 
+Use `--strict` to require the [schema and metadata checks](RULE_VALIDATION_CONTRACT.md#schema-and-metadata) in addition to compatibility. Warnings are advisory.
+
 **Check:** inspection PASS confirms compatibility only. The analysis report separately records MATCH, NO MATCH, INSUFFICIENT DATA or NOT APPLICABLE. Missing or unsupported referenced values remain unknown, including under NOT; use `exists` for an intentional presence/absence test. Duplicate YAML keys and unsupported constructs produce explicit errors. Zero matches alone is not a failed expectation; use reviewed regression/CI cases to test expected behavior.
 
-Open evidence details for source → mapping → field → operator → selection → condition → decision. New reports retain the versioned rule contract, per-element witnesses and explicit uncertainty. The portable self-test expects all 14 semantic controls to pass; it executes no Atomic test and requires no SIEM access.
+Open evidence details for source → mapping → field → operator → selection → condition → decision. New reports retain the versioned rule contract, per-element witnesses and explicit uncertainty. The portable self-test expects all 24 semantic controls to pass; it executes no Atomic test and requires no SIEM access.
 
 See the [complete compatibility matrix, decision policy and acceptance instructions](RULE_VALIDATION_CONTRACT.md). This is a documented local Sigma subset; backend equivalence, cross-event correlation and actual EDR alerts are separate capabilities.
 

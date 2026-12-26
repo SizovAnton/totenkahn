@@ -20,7 +20,7 @@ from reporting.regression import classify_comparison
 
 
 def rule(
-    key="CommandLine|contains", expected: object = "--review", condition="selection"
+    key="CommandLine|contains", expected: object = "--review", condition: str | list[str] = "selection"
 ):
     return {
         "title": "Contract fixture",
@@ -169,7 +169,7 @@ class RuleContractTests(unittest.TestCase):
             candidate = rule()
             candidate[key] = {}
             candidates.append(candidate)
-        for condition in ["1 of selection*", ["selection"], "selection | count() > 2"]:
+        for condition in ["2 of selection*", "selection | count() > 2"]:
             candidate = rule(condition=condition)
             candidates.append(candidate)
         candidate = rule()
@@ -319,6 +319,11 @@ class RuleContractTests(unittest.TestCase):
             classify_comparison({"status": "met"}, evaluation), "insufficient_data"
         )
 
+    def test_release_cli_contract(self):
+        from scripts.rule_release import check_rule_cli
+        with tempfile.TemporaryDirectory() as d:
+            check_rule_cli([sys.executable, "-B", str(ROOT / "main.py")], Path(d) / "cli")
+
     def test_packaged_semantic_acceptance(self):
         from handlers.rule_acceptance import run_rule_acceptance
 
@@ -326,7 +331,12 @@ class RuleContractTests(unittest.TestCase):
             output = Path(d) / "acceptance"
             report = run_rule_acceptance(output)
             self.assertEqual(report["status"], "passed", report)
-            self.assertEqual(len(report["checks"]), 14)
+            from scripts.rule_release import verify_controls
+            verify_controls(report)
+            with self.assertRaises(ValueError):
+                verify_controls({**report, "checks": report["checks"][:-1]})
+            with self.assertRaises(ValueError):
+                verify_controls({**report, "checks": report["checks"][:-1] + report["checks"][:1]})
             self.assertTrue((output / "report.html").is_file())
             with self.assertRaises(FileExistsError):
                 run_rule_acceptance(output)
@@ -422,6 +432,182 @@ class RuleContractTests(unittest.TestCase):
                 ],
                 ["passed"] * 4,
             )
+
+    def test_group_scope_and_priority(self):
+        candidate = rule("A", "a", "all of sel* and not 1 of filter_*")
+        d = candidate["detection"]
+        d.update(sel_b={"B": "b"}, filter_a={"C": "c"}, _private={"Missing": "x"})
+        fields = {"A": "a", "B": "b", "C": "other"}
+        self.assertTrue(self.evaluate(fields, candidate)["Selection"])
+        self.assertFalse(self.evaluate({**fields, "C": "c"}, candidate)["Selection"])
+        d["condition"] = "all of them"
+        self.assertFalse(self.evaluate(fields, candidate)["Selection"])
+        d["condition"] = "1 of them"
+        self.assertTrue(self.evaluate(fields, candidate)["Selection"])
+        d["condition"] = "1 of s*l*b or not selection"
+        self.assertTrue(self.evaluate(fields, candidate)["Selection"])
+
+    def test_group_unknown_and_condition_list(self):
+        candidate = rule("A", "x", ["selection", "not 1 of other*"])
+        candidate["detection"]["other"] = {"B": "b"}
+        self.assertIsNone(self.evaluate({"A": "x"}, candidate)["Selection"])
+        self.assertTrue(self.evaluate({"A": "y", "B": "c"}, candidate)["Selection"])
+        self.assertFalse(self.evaluate({"A": "y", "B": "b"}, candidate)["Selection"])
+
+    def test_map_alternatives_preserve_repeated_keys_and_unknown(self):
+        from handlers.dump_analysis import required_fields
+        candidate = rule()
+        candidate["detection"]["selection"] = [{"A": "x", "B": "z"}, {"A": "y"}]
+        self.assertEqual(len(required_fields(candidate)["A"]), 2)
+        result = self.evaluate({"A": "y", "B": "z"}, candidate)
+        self.assertTrue(result["Selection"])
+        self.assertTrue(explain_evaluation(result)["complete"])
+        self.assertEqual(len(result["Checks"]["selection"]), 3)
+        self.assertFalse(self.evaluate({"A": "x", "B": "a"}, candidate)["Selection"])
+        self.assertIsNone(self.evaluate({"A": "y"}, candidate)["Selection"])
+
+    def test_bad_group_and_expansion_limits(self):
+        for condition in ("1 of absent*", "all of", "1 of (", "a*", [], ["selection", ""]):
+            with self.subTest(condition=condition), self.assertRaises(RuleValidationError):
+                validate_rule(rule(condition=condition))
+        candidate = rule(condition="1 of them")
+        candidate["detection"].update({f"s{i}": {"A": "x"} for i in range(1024)})
+        with self.assertRaisesRegex(RuleValidationError, "1024"):
+            validate_rule(candidate)
+
+    def test_bad_alternatives_even_when_unused(self):
+        for block in ([], [{}], [{"A": "x"}, "keyword"], [{"A|re": "x"}]):
+            candidate = rule()
+            candidate["detection"]["unused"] = block
+            with self.assertRaises(RuleValidationError):
+                validate_rule(candidate)
+
+    def test_repo_audit_and_baseline(self):
+        import yaml
+        from handlers.rule_audit import audit_rules
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with self.assertRaises(ValueError):
+                audit_rules(root)
+            (root / "nested").mkdir()
+            (root / "nested/one.YML").write_text(yaml.safe_dump(rule(condition="1 of them")))
+            other = root / "two.yaml"
+            other.write_text(yaml.safe_dump(rule("A|re", "x")))
+            (root / "broken.yaml").write_text("a: [")
+            report = audit_rules(root)
+            self.assertEqual(report["counts"], dict(passed=1, invalid_rule=1, unsupported_rule=1, error=0))
+            self.assertEqual(report["referenced_fields"], {"CommandLine": 1})
+            self.assertEqual(report["status"], "failed")
+            baseline = root / "prior.json"
+            baseline.write_text(json.dumps(report))
+            other.write_text(yaml.safe_dump(rule()))
+            updated = audit_rules(root, baseline)
+            self.assertEqual(updated["comparison"]["changed_or_unverified"], ["two.yaml"])
+            self.assertFalse(updated["comparison"]["newly_supported"])
+
+    def test_audit_cli_with_mixed_inputs(self):
+        import yaml
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "one.yml").write_text(yaml.safe_dump(rule(condition="1 of them")))
+            cmd = [sys.executable, "-B", str(ROOT / "main.py"), "rule", "audit", "--rules-dir", d, "--json"]
+            first = subprocess.run(cmd, capture_output=True, check=True)
+            self.assertEqual(json.loads(first.stdout)["compatible_percent"], 100)
+            (root / "bad.yaml").write_text("a: [")
+            mixed = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(mixed.returncode, 2)
+            self.assertEqual(json.loads(mixed.stdout)["counts"]["invalid_rule"], 1)
+
+    def test_group_truth_tables(self):
+        from itertools import product
+        expressions = [
+            ("1 of sel* and not deny", lambda a, b, c: (a or b) and not c),
+            ("not all of sel* or deny", lambda a, b, c: not (a and b) or c),
+            (["sel_a and sel_b", "deny"], lambda a, b, c: (a and b) or c),
+            ("all of them", lambda a, b, c: a and b and c),
+        ]
+        for condition, oracle in expressions:
+            candidate = rule()
+            candidate["detection"] = {
+                "sel_a": {"A": "yes"}, "sel_b": {"B": "yes"},
+                "deny": {"C": "yes"}, "_ignored": {"D": "yes"}, "condition": condition,
+            }
+            for states in product((False, True, None), repeat=3):
+                with self.subTest(condition=condition, states=states):
+                    fields = {k: "yes" if v else "no" for k, v in zip("ABC", states) if v is not None}
+                    expected = None if None in states else oracle(*states)
+                    result = self.evaluate(fields, candidate)
+                    self.assertIs(result["Selection"], expected)
+                    self.assertIs(result["Condition Explanation"]["Result"], expected)
+                    self.assertEqual(set(result["Block Results"]), {"sel_a", "sel_b", "deny"})
+
+    def test_schema_metadata_constraints(self):
+        from handlers.rule_schema import assess
+        candidate = rule()
+        candidate.update(id="invalid", title="x"*257, status="active", level="urgent",
+                         tags=["attack.test", "attack.test", "BAD"], scope=["x"],
+                         references=["a", "a"], fields=[1], falsepositives=["x"],
+                         related=[{"type": "bad"}], date="2026-13-01")
+        result = assess(candidate)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual({e["path"] for e in result["errors"]}, {
+            "id", "title", "level", "status", "tags[1]", "tags[2]", "scope[0]",
+            "related[0].id", "related[0].type", "fields[0]", "date",
+            "references[1]", "falsepositives[0]",
+        })
+
+    def test_schema_dates_and_relationships(self):
+        from handlers.rule_schema import assess
+        from datetime import date
+        uid = "bb403323-ae0c-4121-a64d-b98119a630da"
+        candidate = rule()
+        candidate.update(id=uid, date=date(2026, 2, 1), modified="2025-01-03",
+                         related=[{"id": uid.upper(), "type": "similar"}])
+        result = assess(candidate)
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["warning_count"], 2)
+
+    def test_schema_independent_of_support(self):
+        import yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "rule.yaml"
+            p.write_text(yaml.safe_dump(rule("Field|re", "test")))
+            checked = inspect_rule(p)
+            self.assertEqual(checked["category"], "unsupported_rule")
+            self.assertEqual(checked["schema"]["status"], "passed")
+            p.write_text(yaml.safe_dump(rule(condition=["selection"])))
+            checked = inspect_rule(p)
+            self.assertEqual(checked["status"], "passed")
+            self.assertEqual(checked["schema"]["errors"][0]["path"], "detection.condition")
+            cmd = [sys.executable, "-B", str(ROOT / "main.py"), "rule", "inspect", str(p), "--json"]
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            result = subprocess.run(cmd + ["--strict"], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(json.loads(result.stdout)["compatibility"], "passed")
+
+    def test_repository_identity_and_strict_gate(self):
+        from handlers.rule_audit import audit_rules
+        import yaml
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            uid = "bb403323-ae0c-4121-a64d-b98119a630da"
+            for index, value in enumerate((uid, uid.upper())):
+                (root / f"{index}.yml").write_text(yaml.safe_dump(dict(rule(), id=value, name="example")))
+            self.assertEqual(audit_rules(root)["status"], "passed")
+            report = audit_rules(root, strict=True)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["compatible_percent"], 100)
+            self.assertEqual(report["schema"]["duplicates"]["id"][uid], ["0.yml", "1.yml"])
+            self.assertIn("example", report["schema"]["duplicates"]["name"])
+            (root / "1.yml").write_text("broken: [")
+            report = audit_rules(root, strict=True)
+            self.assertEqual(report["schema"]["counts"]["not_evaluated"], 1)
+
+    def test_schema_errors_bounded_and_invalid_types(self):
+        from handlers.rule_schema import assess
+        result = assess({"level": [], "status": {}, "tags": [False]*100, "id": None})
+        self.assertEqual(len(result["errors"]), 50)
+        self.assertEqual(result["error_count"], 106)
 
     def test_matrix_has_explicit_boundary(self):
         matrix = compatibility_matrix()

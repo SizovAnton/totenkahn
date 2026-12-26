@@ -229,6 +229,10 @@ Live telemetry collection, automated security testing and external SIEM validati
 - [Elastic Security alert validation](docs/ACTUAL_ALERT_VALIDATION.md)
 - [Troubleshooting and error reports](docs/GUIDE.md#error-reports-and-troubleshooting)
 
+## Development preview — Sigma rule audit
+
+Run `python main.py rule audit --rules-dir rules/windows --json` from the development checkout. This reports local rule compatibility and schema findings separately. Add `--strict` to require schema compliance and unique IDs and names. The [contract](docs/RULE_VALIDATION_CONTRACT.md#repository-audit) explains comparison reports, grouped conditions and lists of maps. The published v1.0.0 binary predates this command.
+
 ## How It Works
 
 Totenkahn connects security telemetry, detection logic and supporting evidence into a reproducible validation workflow.

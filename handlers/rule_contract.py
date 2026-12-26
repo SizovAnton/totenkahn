@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-CONTRACT_ID = "totenkahn-rule-v1"
+CONTRACT_ID = "totenkahn-rule-v1.1"
 
 
 class RuleValidationError(ValueError):
@@ -20,8 +20,8 @@ def compatibility_matrix():
         "contract": CONTRACT_ID,
         "scope": "Single-event local Sigma subset; not backend equivalence or correlation",
         "supported": {
-            "selections": "Nonempty field dictionaries; all fields required",
-            "conditions": "Named selections, lowercase and/or/not, parentheses; precedence not > and > or",
+            "selections": "AND within each field map; OR across a list of maps",
+            "conditions": "Named selections, 1/all of them or * patterns, not > and > or, parentheses, condition lists (OR)",
             "text": "Equality, contains, startswith, endswith; Sigma * and ? wildcards with backslash escaping; case-insensitive unless cased",
             "lists": "Expected list OR; final all modifier requires every expected value; each may match a different actual element",
             "presence": "exists with boolean; present null counts as present",
@@ -32,8 +32,7 @@ def compatibility_matrix():
         },
         "unsupported": [
             "Correlation, timeframe, aggregation, temporal joins",
-            "Condition lists, 1/all of selections, wildcard selection references",
-            "Keyword selections and lists of selection dictionaries",
+            "Unbound keyword selections",
             "Regular expressions, fieldref, encoding and other unlisted modifiers",
             "Expected boolean values outside exists; nested values and null inside expected lists",
             "YAML merge keys, duplicate mapping keys and multiple YAML documents",
@@ -45,13 +44,16 @@ def compatibility_matrix():
             "condition_characters": 4096,
             "condition_tokens": 256,
             "parenthesis_depth": 32,
+            "expanded_group_references": 1024,
         },
     }
 
 
 def inspect_rule(path):
-    from handlers.file_handlers import load_sigma_rule
-    from handlers.matching import validate_rule
+    from handlers.rule_schema import assess, PROFILE
+    from hashlib import sha256
+    from handlers.file_handlers import read_rule_bytes, parse_rule_bytes
+    from handlers.matching import validate_rule, selection_items
     from rule_condition.prepare import prepare_condition
     from rule_condition.collect_references import collect_references
     from rule_condition.condition_operand_parsers import parse_condition
@@ -59,11 +61,16 @@ def inspect_rule(path):
     result: dict[str, Any] = {
         "contract": CONTRACT_ID,
         "path": str(Path(path)),
-        "scope": "Rule compatibility only; no events evaluated",
+        "scope": "Local compatibility and separate schema checks. No events evaluated.",
+        "schema": {"profile": PROFILE, "status": "not_evaluated"},
     }
     try:
-        rule, snapshot = load_sigma_rule(path, with_snapshot=True)
-        result["sha256"] = snapshot["sha256"]
+        raw = read_rule_bytes(path)
+        result["sha256"] = sha256(raw).hexdigest()
+        rule = parse_rule_bytes(raw)
+        if not isinstance(rule, dict):
+            raise RuleValidationError("Expected a single rule object")
+        result["schema"] = assess(rule)
         validate_rule(rule)
         references = sorted(
             collect_references(
@@ -75,6 +82,10 @@ def inspect_rule(path):
         result.update(
             status="passed",
             referenced_blocks=references,
+            referenced_fields=sorted({
+                key.split("|", 1)[0] for name in references
+                for key, _ in selection_items(rule["detection"][name], name)
+            }),
             unused_blocks=sorted(
                 set(rule["detection"]) - {"condition"} - set(references)
             ),

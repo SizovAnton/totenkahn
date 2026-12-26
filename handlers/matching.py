@@ -229,7 +229,32 @@ def field_check(actual, expected, modifiers, present=True):
     }
 
 
+def selection_maps(block, name):
+    if isinstance(block, dict):
+        return [block]
+    if not isinstance(block, list) or not block or not all(isinstance(m, dict) for m in block):
+        unsupported(f"Block {name!r}: expected a map or list of maps", f"detection.{name}")
+    return block
+
+
+def selection_items(block, name):
+    for mapping in selection_maps(block, name):
+        if not mapping:
+            raise ValueError(f"Detection block {name!r} contains an empty map")
+        yield from mapping.items()
+
+
 def evaluate_blocks(block_definition, item):
+    if isinstance(block_definition, list):
+        checks = {}
+        outcomes = []
+        for index, mapping in enumerate(block_definition, 1):
+            fields, outcome = evaluate_blocks(mapping, item)
+            outcomes.append(outcome)
+            for key, check in fields.items():
+                checks[f"[{index}] {key}"] = {**check, "Alternative": index}
+        return checks, None if None in outcomes else any(outcomes)
+
     field_checks = {}
 
     for rule_key, expected in block_definition.items():
@@ -421,21 +446,12 @@ def _validate_rule(sigma_rule):
     if any(not isinstance(key, str) or not key.strip() for key in detection):
         raise ValueError("Detection keys must be nonempty strings")
     condition = detection.get("condition")
-    if isinstance(condition, list):
-        unsupported(
-            "Condition lists are not supported; use an explicit Boolean expression",
-            "detection.condition",
-        )
-    if isinstance(condition, str) and (
-        "|" in condition or " of " in condition or "*" in condition or "?" in condition
-    ):
-        unsupported(
-            "Aggregation and quantified/wildcard selection references are not supported",
-            "detection.condition",
-        )
-
-    if not isinstance(condition, str) or not condition.split():
-        raise ValueError("Document detection condition must be a non-empty string")
+    expressions = condition if isinstance(condition, list) else [condition]
+    for expression in expressions:
+        if isinstance(expression, str) and ("|" in expression or "?" in expression):
+            unsupported("Aggregation and '?' patterns are unsupported", "detection.condition")
+        if isinstance(expression, str) and re.search(r"\b(?!1\b)\d+\s+of\s", expression):
+            unsupported("Only 1 or all are supported as quantifiers", "detection.condition")
 
     tree = prepare_condition(detection, parse_condition, collect_references)
     references = collect_references(tree)
@@ -443,17 +459,9 @@ def _validate_rule(sigma_rule):
     for block_name in sorted(set(detection) - {"condition"}):
         block = detection[block_name]
 
-        if not isinstance(block, dict):
-            unsupported(
-                f"Block {block_name!r}: keyword/list selections are not supported",
-                f"detection.{block_name}",
-            )
-        if not block:
-            raise ValueError(
-                f"Detection block {block_name!r} must be a non-empty dictionary"
-            )
-
-        for rule_key, expected in block.items():
+        for rule_key, expected in selection_items(block, block_name):
+            if rule_key == "|all":
+                unsupported("Unbound keyword search is unsupported", f"detection.{block_name}")
             if not isinstance(rule_key, str) or not rule_key.split():
                 raise ValueError(
                     f"Detection block {block_name!r} contains an invalid rule key: {rule_key!r}"
@@ -511,6 +519,8 @@ def _validate_rule(sigma_rule):
                 elif match_modifier is not None or "cased" in modifiers:
                     if not isinstance(value, str):
                         raise ValueError("Text modifier requires string values")
+                elif type(value) is bool:
+                    unsupported("Boolean field comparison is unsupported", f"detection.{block_name}.{rule_key}")
                 elif type(value) not in (str, int):
                     raise ValueError(
                         f"Unsupported value in block {block_name!r}, field {rule_key!r}: {value!r}"

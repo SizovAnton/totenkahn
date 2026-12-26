@@ -4,6 +4,9 @@ def parse_primary(tokens, position):
 
     token = tokens[position]
 
+    if isinstance(token, dict):
+        return token, position + 1
+
     if token == "(":
         node, next_position = parse_or(tokens, position + 1)
 
@@ -50,23 +53,76 @@ def parse_or(tokens, position):
     return (left, position)
 
 
-def parse_condition(conditions):
-    if len(conditions) > 4096:
+def combine(nodes, operator):
+    """Build a balanced tree to keep large groups within recursion limits."""
+    while len(nodes) > 1:
+        nodes = [
+            {"type": operator, "left": nodes[i], "right": nodes[i + 1]}
+            if i + 1 < len(nodes) else nodes[i]
+            for i in range(0, len(nodes), 2)
+        ]
+    return nodes[0]
+
+
+def expand_groups(tokens, names, budget):
+    from fnmatch import fnmatchcase
+
+    result = []
+    pos = 0
+    while pos < len(tokens):
+        token = tokens[pos]
+        if token in ("1", "all") and tokens[pos + 1:pos + 2] == ["of"]:
+            if pos + 2 >= len(tokens):
+                raise ValueError("Missing selection pattern after 'of'")
+            pattern = tokens[pos + 2]
+            if pattern in ("(", ")", "and", "or", "not") or any(c in pattern for c in "[]?"):
+                raise ValueError("Invalid selection pattern")
+            if pattern == "them":
+                selected = [name for name in names if not name.startswith("_")]
+            else:
+                selected = [name for name in names if fnmatchcase(name, pattern)]
+            if not selected:
+                raise ValueError(f"No selections match {pattern!r}")
+            budget -= len(selected)
+            if budget < 0:
+                raise ValueError("Condition exceeds 1024 expanded group references")
+            result.append(combine(
+                [{"type": "reference", "name": name} for name in selected],
+                "or" if token == "1" else "and",
+            ))
+            pos += 3
+        else:
+            if "*" in token or "?" in token:
+                raise ValueError("Selection patterns require '1 of' or 'all of'")
+            result.append(token)
+            pos += 1
+    return result, budget
+
+
+def parse_condition(conditions, names=()):
+    expressions = conditions if isinstance(conditions, list) else [conditions]
+    if not expressions or any(not isinstance(e, str) or not e.strip() for e in expressions):
+        raise ValueError("Conditions must be nonempty strings")
+    if sum(map(len, expressions)) > 4096:
         raise ValueError("Condition exceeds 4096 characters")
-    depth = 0
-    for char in conditions:
-        depth += 1 if char == "(" else -1 if char == ")" else 0
-        if depth > 32:
-            raise ValueError("Condition exceeds 32 nested parentheses")
-    tokens = conditions.replace("(", " ( ").replace(")", " ) ").split()
-    if len(tokens) > 256:
-        raise ValueError("Condition exceeds 256 tokens")
-    node, position = parse_or(tokens, 0)
-
-    if position != len(tokens):
-        raise ValueError(f"Unexpected token: {tokens[position]!r}")
-
-    return node
+    trees = []
+    token_budget, group_budget = 256, 1024
+    for expression in expressions:
+        depth = 0
+        for char in expression:
+            depth += 1 if char == "(" else -1 if char == ")" else 0
+            if depth > 32:
+                raise ValueError("Condition exceeds 32 nested parentheses")
+        tokens = expression.replace("(", " ( ").replace(")", " ) ").split()
+        token_budget -= len(tokens)
+        if token_budget < 0:
+            raise ValueError("Condition exceeds 256 tokens")
+        tokens, group_budget = expand_groups(tokens, names, group_budget)
+        node, position = parse_or(tokens, 0)
+        if position != len(tokens):
+            raise ValueError(f"Unexpected token: {tokens[position]!r}")
+        trees.append(node)
+    return combine(trees, "or")
 
 
 def explain_condition(node, block_results):

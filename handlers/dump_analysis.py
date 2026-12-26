@@ -1,7 +1,7 @@
 import gzip
 import time
 from contextlib import ExitStack
-from handlers.matching import prepare_matching, evaluate_prepared
+from handlers.matching import prepare_matching, evaluate_prepared, selection_items
 from collections import Counter
 from handlers.rule_contract import CONTRACT_ID, RuleValidationError
 from hashlib import sha256
@@ -83,7 +83,7 @@ def required_fields(rule, prepared=None):
     fields = {}
 
     for block in references:
-        for key, expected in rule["detection"][block].items():
+        for key, expected in selection_items(rule["detection"][block], block):
             parts = key.split("|")
             fields.setdefault(parts[0], []).append(
                 {"modifiers": parts[1:], "expected": expected}
