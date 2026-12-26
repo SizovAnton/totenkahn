@@ -40,7 +40,7 @@ SCENARIOS = {
         '  self-test alerts --output-dir NEW_DIR'
     ),
     "scenario": "scenario inspect scenario.json\n  scenario run CASE --spec scenario.json --contract collection.json",
-    "rule": "rule inspect RULE.yaml\n  rule support",
+    "rule": "rule inspect RULE.yaml\n  rule audit --rules-dir rules\n  rule support",
     "delivery": "delivery status --root DELIVERY_STORE\n  delivery test --root DELIVERY_STORE --release RELEASE_ID",
     "doctor": "doctor --mode replay",
     "self-test": (

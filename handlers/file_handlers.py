@@ -211,7 +211,10 @@ class UniqueRuleLoader(yaml.SafeLoader):
 
 
 def load_sigma_rule(yaml_file, *, with_snapshot=False):
-    rule_bytes = read_rule_bytes(yaml_file)
+    return parse_rule_bytes(read_rule_bytes(yaml_file), with_snapshot=with_snapshot)
+
+
+def parse_rule_bytes(rule_bytes, *, with_snapshot=False):
     try:
         rule_text = rule_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -220,7 +223,9 @@ def load_sigma_rule(yaml_file, *, with_snapshot=False):
         ) from exc
     try:
         settings = yaml.load(rule_text, Loader=UniqueRuleLoader)
-    except yaml.YAMLError as exc:
+    except RuleValidationError:
+        raise
+    except (yaml.YAMLError, ValueError, OverflowError) as exc:
         raise RuleValidationError(f"Invalid rule YAML: {exc}", location="yaml") from exc
 
     if not isinstance(settings, dict):

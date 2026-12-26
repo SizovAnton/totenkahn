@@ -1199,12 +1199,10 @@ def main():
         semantic = json.loads(
             (build / "rules-smoke/report.json").read_text(encoding="utf-8")
         )
-        if (
-            semantic["status"] != "passed"
-            or len(semantic["checks"]) != 14
-            or any(c["status"] != "passed" for c in semantic["checks"])
-        ):
-            raise ValueError("Frozen rule semantic acceptance failed")
+        from scripts.rule_release import check_rule_cli, verify_controls
+        verify_controls(semantic)
+        check_rule_cli([release / "totenkahn.exe"], build / "rules-smoke/cli")
+        report["rule_cli"] = "passed"
         report["rule_contract_report"] = str(build / "rules-smoke/report.json")
         run_step(
             [

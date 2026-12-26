@@ -1,5 +1,5 @@
 def prepare_condition(detection, parser, collector):
-    tree = parser(detection["condition"])
+    tree = parser(detection["condition"], sorted(set(detection) - {"condition"}))
     references = collector(tree)
     available = set(detection) - {"condition"}
     missing = references - available
