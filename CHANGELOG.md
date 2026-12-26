@@ -1,6 +1,12 @@
 # Totenkahn changelog
 
-## 1.0.0 — Unreleased
+## 1.1.0 — Unreleased
+
+- Support grouped conditions, condition lists and lists of field maps with per-alternative evidence.
+- Add repository audits, file-hash comparisons, separate metadata findings and optional strict gates.
+- Expand portable rule acceptance from 14 to 24 checks. See [release notes](docs/RELEASE_NOTES_v1.1.0.md).
+
+## 1.0.0 — 2026-12-21
 
 The [release notes](docs/RELEASE_NOTES_v1.0.0.md) describe the candidate and the Windows acceptance results. Changes below are relative to v0.1.0.
 

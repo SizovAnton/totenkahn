@@ -292,7 +292,7 @@ READ_ACTIONS = {
     "session": "list status watch report",
     "case": "list show status verify",
     "finding": "list show verify-bundle",
-    "rule": "inspect support",
+    "rule": "inspect support audit",
     "scenario": "inspect",
     "hunt": "list show scope",
 }

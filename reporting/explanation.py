@@ -29,6 +29,8 @@ def field_sentence(name, check):
         return f"{name}: field check unavailable."
 
     field = str(check.get("Field", name))
+    if "Alternative" in check:
+        field = f"Alternative {check['Alternative']}: {field}"
     presence = check.get("Field Present")
 
     if presence is False:
@@ -164,6 +166,11 @@ def explain_evaluation(evaluation):
     notes = []
     sentences = []
 
+    def logic(fields):
+        if isinstance(fields, dict) and any(isinstance(c, dict) and "Alternative" in c for c in fields.values()):
+            return "OR across alternatives, AND within each alternative"
+        return "all field checks required"
+
     for block, fields in list(checks.items())[:2]:
         if not isinstance(fields, dict):
             continue
@@ -177,7 +184,7 @@ def explain_evaluation(evaluation):
             )
 
         sentences.append(
-            f"Block {block}: {truth(blocks.get(block))}; all field checks in the block are required.",
+            f"Block {block}: {truth(blocks.get(block))}; {logic(fields)}.",
         )
 
     if len(checks) > 2:
@@ -223,26 +230,20 @@ def explain_evaluation(evaluation):
                         node(f"{len(fields) - 4} more checks: see recorded details")
                     )
 
-                known = [
-                    c.get("Matched") for c in fields.values() if isinstance(c, dict)
-                ]
-
-                if (
-                    fields
-                    and (len(known) == len(fields))
-                    and all((type(v) is bool for v in known))
-                    and (all(known) != value)
-                ):
-                    raise ValueError(
-                        "Field results do not agree with the recorded AND block result."
-                    )
+                groups = {}
+                for check in fields.values():
+                    if isinstance(check, dict):
+                        groups.setdefault(check.get("Alternative"), []).append(check.get("Matched"))
+                if fields and all(isinstance(c, dict) and type(c.get("Matched")) is bool for c in fields.values()):
+                    if any(all(group) for group in groups.values()) != value:
+                        raise ValueError("Field results do not agree with the recorded block result.")
 
             if not children:
                 children.append(node("Field checks not recorded"))
 
             return (
                 node(
-                    f"Block {name}: {truth(value)} (all field checks required)",
+                    f"Block {name}: {truth(value)} ({logic(fields)})",
                     children,
                 ),
                 value,

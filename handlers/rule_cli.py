@@ -18,6 +18,13 @@ def dispatch(arguments):
     )
     inspect.add_argument("path", type=Path)
     inspect.add_argument("--json", action="store_true")
+    audit = commands.add_parser("audit", help="Inspect a rule directory recursively")
+    audit.add_argument("--rules-dir", type=Path, required=True)
+    audit.add_argument("--baseline", type=Path, help="Prior rule audit JSON")
+    audit.add_argument("--json", action="store_true")
+    for command in (inspect, audit):
+        command.add_argument("--strict", action="store_true",
+                             help="Also require schema compliance and unique repository IDs and names")
     matrix = commands.add_parser(
         "support", help="Show the supported single-event Sigma contract"
     )
@@ -26,10 +33,15 @@ def dispatch(arguments):
     from handlers.access import local
 
     local("rule", args)
-    result = (
-        inspect_rule(args.path)
-        if args.action == "inspect"
-        else {"status": "passed", **compatibility_matrix()}
-    )
+    if args.action == "audit":
+        from handlers.rule_audit import audit_rules
+        result = audit_rules(args.rules_dir, args.baseline, strict=args.strict)
+    elif args.action == "inspect":
+        result = inspect_rule(args.path)
+        result["compatibility"] = result["status"]
+        if args.strict and result["status"] == "passed" and result["schema"]["status"] != "passed":
+            result.update(status="failed", reason="Schema validation failed")
+    else:
+        result = {"status": "passed", **compatibility_matrix()}
     emit_result(result, "Rule / " + args.action, json_output=args.json)
     return status_code(result["status"])
